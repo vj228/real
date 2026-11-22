@@ -159,7 +159,7 @@ function withOptOut($text) {
     return rtrim($text) . "\nReply STOP to opt out.";
 }
 
-// Buyer replies — always include STOP language (Twilio/carriers expect it on informational SMS).
+// Buyer replies — ensure STOP language is present (matches A2P samples / carrier expectations).
 function sendBuyerSms($db, $toNumber, $fromNumber, $text) {
     $text = withOptOut($text);
     sendSms($toNumber, $fromNumber, $text);
@@ -487,7 +487,8 @@ function listingSummary($l) {
     return $facts === '' ? $l['address'] : "{$l['address']} — $facts";
 }
 
-$askAddress = "yhome.ai: Which home are you asking about? Reply with the street address (for example: 323 Santa Rosa Rd).";
+// Keep first-touch copy aligned with the registered A2P sample messages.
+$askAddress = "yhome.ai: Which home are you asking about? Reply with the street address (for example: 323 Santa Rosa Rd). Reply STOP to opt out.";
 
 // Which house: one named in this message, else the last one this buyer asked about.
 $listing = findListingInText($db, $body);
@@ -535,7 +536,7 @@ if ($status !== 'confirmed') {
 if (!$justPicked && preg_match('/^\s*\d{1,6}\s+[A-Za-z]/', $body)) {
     $listing = lookupAndSaveListing($db, $body);
     if (!$listing) {
-        $msg = "yhome.ai: I couldn't find that address. Please check it and include the city (for example: 323 Santa Rosa Rd, Arcadia).";
+        $msg = "yhome.ai: I couldn't find that address. Please check it and include the city (for example: 323 Santa Rosa Rd, Arcadia). Reply STOP to opt out.";
         $msg = sendBuyerSms($db, $from, $to, $msg);
         logLead($db, 0, $from, 'out', $msg);
         twimlOk();
@@ -547,7 +548,7 @@ if (!$justPicked && preg_match('/^\s*\d{1,6}\s+[A-Za-z]/', $body)) {
 // --- No house yet: ask for the address ---
 if (!$listing) {
     $msg = preg_match('/\b\d{1,6}\s+[A-Za-z]/', $body)
-        ? "yhome.ai: I couldn't find that address. Please reply with the street address as shown on the listing page (for example: 323 Santa Rosa Rd)."
+        ? "yhome.ai: I couldn't find that address. Please reply with the street address as shown on the listing page (for example: 323 Santa Rosa Rd). Reply STOP to opt out."
         : $askAddress;
     $msg = sendBuyerSms($db, $from, $to, $msg);
     logLead($db, 0, $from, 'out', $msg);
@@ -556,7 +557,7 @@ if (!$listing) {
 
 // --- They just named the house: confirm it ---
 if ($justPicked) {
-    $msg = "yhome.ai: Got it — " . listingSummary($listing) . ". What would you like to know about this home?";
+    $msg = "yhome.ai: Got it — " . listingSummary($listing) . ". What would you like to know about this home? Reply STOP to opt out.";
     $msg = sendBuyerSms($db, $from, $to, $msg);
     logLead($db, $listingId, $from, 'out', $msg);
     twimlOk();
@@ -564,7 +565,7 @@ if ($justPicked) {
 
 // --- Greeting while a home is already remembered: reply without using Gemini ---
 if (preg_match('/^(hi|hii+|hello|hey|yo|sup|good\s*(morning|afternoon|evening))[!?.]*$/i', $body)) {
-    $msg = "yhome.ai: Still helping with " . listingSummary($listing) . ". What would you like to know about this home?";
+    $msg = "yhome.ai: Still helping with " . listingSummary($listing) . ". What would you like to know about this home? Reply STOP to opt out.";
     $msg = sendBuyerSms($db, $from, $to, $msg);
     logLead($db, $listingId, $from, 'out', $msg);
     twimlOk();
