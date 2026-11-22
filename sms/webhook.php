@@ -159,9 +159,13 @@ function withOptOut($text) {
     return rtrim($text) . "\nReply STOP to opt out.";
 }
 
-// Buyer replies — ensure STOP language is present (matches A2P samples / carrier expectations).
+// Buyer replies — STOP language for real SMS only (skip on web chat).
 function sendBuyerSms($db, $toNumber, $fromNumber, $text) {
-    $text = withOptOut($text);
+    if (defined('YH_SMS_WEB')) {
+        $text = trim(preg_replace('/\s*Reply STOP to opt out\.?/i', '', $text));
+    } else {
+        $text = withOptOut($text);
+    }
     sendSms($toNumber, $fromNumber, $text);
     return $text;
 }

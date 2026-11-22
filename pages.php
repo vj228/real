@@ -8,14 +8,24 @@ declare(strict_types=1);
 
 $userPages = [
     [
+        'title' => 'Ask (web chat)',
+        'path' => '/ask.php',
+        'note' => 'Public chat — ask about any listing (works without SMS)',
+    ],
+    [
+        'title' => 'Ask about one house',
+        'path' => '/ask.php?id=2548',
+        'note' => 'Same chat, prefilled for 625 Estrella',
+    ],
+    [
         'title' => 'House detail',
         'path' => '/house.php?id=2548',
-        'note' => 'Buyer page for one listing (SMS CTA)',
+        'note' => 'Buyer page for one listing',
     ],
     [
         'title' => 'House leads',
         'path' => '/lead.php?id=2548',
-        'note' => 'SMS inbound leads for one listing',
+        'note' => 'Questions + phones for one listing',
     ],
 ];
 

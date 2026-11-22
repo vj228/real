@@ -271,8 +271,8 @@ declare(strict_types=1);
                     <h1 class="home-hero__title home-reveal">Text us about any home.</h1>
                     <p class="home-hero__sub home-reveal home-reveal--2">Ask about price, condition, schools, or open house — get quick answers by SMS. No app. No signup.</p>
                     <div class="home-hero__actions home-reveal home-reveal--3">
-                        <a class="home-text-cta" href="sms:+16263238836">Text <strong>+1 (626) 323-8836</strong></a>
-                        <p class="home-text-consent">By texting, you agree to receive SMS replies from yhome.ai. Msg &amp; data rates may apply. Reply STOP to opt out.</p>
+                        <a class="home-text-cta" href="/ask.php">Ask about a home (free chat)</a>
+                        <p class="home-text-consent">Same Q&amp;A as text — works in your browser while SMS delivery is being fixed. Or text <a href="sms:+16263238836">+1 (626) 323-8836</a> when carriers deliver.</p>
                         <a class="home-hero__secondary" href="/houses.php">Or browse Arcadia listings</a>
                     </div>
                 </div>
@@ -343,8 +343,8 @@ declare(strict_types=1);
             <div class="home-final">
                 <p class="home-kicker">Ready when you are</p>
                 <h2>Looking at a home right now?</h2>
-                <p class="lead">Text the address and your first question.</p>
-                <a class="home-text-cta" href="sms:+16263238836">Text <strong>+1 (626) 323-8836</strong></a>
+                <p class="lead">Open chat, say hi, then send the address and your question.</p>
+                <a class="home-text-cta" href="/ask.php">Ask about a home</a>
             </div>
         </div>
     </section>
