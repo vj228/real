@@ -6,8 +6,8 @@ declare(strict_types=1);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>yHome.ai — Text us about any home</title>
-    <meta name="description" content="Text yHome.ai to ask about a listing — price, condition, schools, open house — and get quick answers by SMS.">
+    <title>yHome.ai — Ask about any home</title>
+    <meta name="description" content="Ask free questions about a listing — price, condition, schools, open house — in a simple chat. No app needed.">
     <link rel="stylesheet" href="/style.css">
     <style>
         .home-page { padding-bottom: 48px; }
@@ -268,11 +268,11 @@ declare(strict_types=1);
 
             <div class="home-hero__grid">
                 <div class="home-hero__copy">
-                    <h1 class="home-hero__title home-reveal">Text us about any home.</h1>
-                    <p class="home-hero__sub home-reveal home-reveal--2">Ask about price, condition, schools, or open house — get quick answers by SMS. No app. No signup.</p>
+                    <h1 class="home-hero__title home-reveal">Ask about any home.</h1>
+                    <p class="home-hero__sub home-reveal home-reveal--2">Price, condition, schools, open house — get quick answers in chat. Free. No app. No signup.</p>
                     <div class="home-hero__actions home-reveal home-reveal--3">
-                        <a class="home-text-cta" href="/ask.php">Ask about a home (free chat)</a>
-                        <p class="home-text-consent">Same Q&amp;A as text — works in your browser while SMS delivery is being fixed. Or text <a href="sms:+16263238836">+1 (626) 323-8836</a> when carriers deliver.</p>
+                        <a class="home-text-cta" href="/ask.php">Ask a question</a>
+                        <p class="home-text-consent">Open chat, say hi, then send a street address and your question.</p>
                         <a class="home-hero__secondary" href="/houses.php">Or browse Arcadia listings</a>
                     </div>
                 </div>
@@ -294,9 +294,9 @@ declare(strict_types=1);
         <div class="container">
             <div class="home-value">
                 <div class="home-value__copy">
-                    <p class="home-kicker">Why text yHome</p>
+                    <p class="home-kicker">Why ask yHome</p>
                     <h2>Answers about the home you’re looking at.</h2>
-                    <p class="lead">Start with the street address. We pull listing facts we have, answer what we can, and flag what still needs the listing agent.</p>
+                    <p class="lead">Start with the street address. We use listing facts we have, answer what we can, and flag what still needs the listing agent.</p>
                 </div>
                 <div class="home-value__media">
                     <img
@@ -320,8 +320,8 @@ declare(strict_types=1);
                 <div class="home-steps">
                     <article class="home-step">
                         <span class="home-step__num">Step 1</span>
-                        <h3>Text our number</h3>
-                        <p>Say hi from your phone, or tap Text on any yHome listing page.</p>
+                        <h3>Open chat</h3>
+                        <p>Go to yhome.ai/ask.php — or tap Ask on any listing page.</p>
                     </article>
                     <article class="home-step">
                         <span class="home-step__num">Step 2</span>
@@ -331,7 +331,7 @@ declare(strict_types=1);
                     <article class="home-step">
                         <span class="home-step__num">Step 3</span>
                         <h3>Ask anything</h3>
-                        <p>Price, beds, last sold, schools, open house — we reply by text.</p>
+                        <p>Price, beds, last sold, schools, open house — we reply in chat.</p>
                     </article>
                 </div>
             </div>
@@ -351,7 +351,7 @@ declare(strict_types=1);
 
     <section class="home-disclaimer">
         <div class="container">
-            <p>yHome replies use listing data we have on file and general neighborhood knowledge. Answers are not a substitute for a professional inspection, appraisal, or advice from the listing agent. Message frequency varies.</p>
+            <p>yHome replies use listing data we have on file and general neighborhood knowledge. Answers are not a substitute for a professional inspection, appraisal, or advice from the listing agent.</p>
             <nav class="home-footer-links" aria-label="Legal">
                 <a href="/privacy.php">Privacy</a>
                 <a href="/terms.php">Terms</a>

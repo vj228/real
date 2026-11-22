@@ -1115,15 +1115,15 @@ $pageTitle = $address . ' — Renovation estimate | yHome';
             <div class="house-convert">
                 <div class="house-convert__copy">
                     <p class="house-convert__kicker">Ask about this home</p>
-                    <h1 class="house-convert__title">Text us your questions about this listing</h1>
+                    <h1 class="house-convert__title">Ask your questions about this listing</h1>
                     <p class="house-convert__sub">
-                        Price, condition, schools, open house — get quick answers by text. No app. No signup.
+                        Price, condition, schools, open house — get quick answers in chat. Free. No app. No signup.
                     </p>
 
-                    <a class="house-text-line" href="sms:+16263238836">
-                        Text <strong>+1 (626) 323-8836</strong> to ask about this home
+                    <a class="house-text-line" href="/ask.php?id=<?= (int) $id ?>">
+                        Ask about <strong>this home</strong> in chat
                     </a>
-                    <p class="house-text-consent">By texting this number, you agree to receive SMS replies about this listing from yhome.ai. Message frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out.</p>
+                    <p class="house-text-consent">Opens free chat for this listing. Enter your mobile so we can save your questions.</p>
 
                     <ul class="house-outcomes">
                         <li><span class="house-outcomes__mark" aria-hidden="true"></span><span>Ask about price, beds, size, and listing details</span></li>
@@ -1215,7 +1215,7 @@ $pageTitle = $address . ' — Renovation estimate | yHome';
             <div class="estimate-panel">
                 <h2>Renovation estimate</h2>
                 <?php if (!$hasEstimate): ?>
-                    <p class="estimate-empty">No renovation estimate for this home yet. You can still text questions about the listing above. <a href="#upload" data-open-upload>Add a tour video</a> if you want an AI estimate later.</p>
+                    <p class="estimate-empty">No renovation estimate for this home yet. You can still <a href="/ask.php?id=<?= (int) $id ?>">ask questions in chat</a>. <a href="#upload" data-open-upload>Add a tour video</a> if you want an AI estimate later.</p>
                 <?php else: ?>
                     <?php foreach ($estimates as $estIdx => $est): ?>
                         <?php
