@@ -128,7 +128,7 @@ $hintAddress = $listing ? (string) $listing['address'] : '';
       <label for="phone">Your mobile number</label>
       <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(626) 555-0100">
       <button id="start" type="button">Start chatting</button>
-      <p class="hint">We use your number only to save your questions for the listing. No spam.</p>
+      <p class="hint">We use your number only to save your questions for the listing. No spam. SMS replies may come later when texting works.</p>
     </div>
 
     <div id="chat"></div>
