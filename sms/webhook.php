@@ -585,12 +585,38 @@ if ($zillow) {
     unset($zillow['img'], $zillow['url'], $zillow['address'], $zillow['row']);
 }
 
+// Optional agent-checked facts from sms_listings (matched by street address).
+$smsListing = null;
+$street = trim(explode(',', (string) ($listing['address'] ?? ''))[0]);
+if ($street !== '') {
+    $stmt = $db->prepare(
+        "SELECT agent_name, agent_phone, price, beds, baths, sqft, description
+         FROM sms_listings WHERE address LIKE ? ORDER BY id DESC LIMIT 1"
+    );
+    $stmt->execute(['%' . $street . '%']);
+    $smsListing = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+if ($smsListing) {
+    $agentName = trim((string) ($smsListing['agent_name'] ?? '')) ?: $agentName;
+}
+
 $prompt = "You are a friendly AI assistant for yhome.ai answering a homebuyer by text about the home at {$listing['address']}. "
     . "Facts: list price " . ($listing['list_price'] !== null ? '$' . number_format((float) $listing['list_price']) : 'unknown')
     . ", beds " . ($listing['beds'] ?? 'unknown') . ", baths " . ($listing['baths'] ?? 'unknown')
     . ", sqft " . ($listing['sqft'] ?? 'unknown') . ". "
+    . ($smsListing
+        ? "Agent-checked listing facts (preferred when present): "
+            . json_encode(array_filter([
+                'agent_name' => $smsListing['agent_name'] ?? null,
+                'price' => $smsListing['price'] ?? null,
+                'beds' => $smsListing['beds'] ?? null,
+                'baths' => $smsListing['baths'] ?? null,
+                'sqft' => $smsListing['sqft'] ?? null,
+                'description' => $smsListing['description'] ?? null,
+            ], static fn($v) => $v !== null && $v !== ''), JSON_UNESCAPED_UNICODE) . ". "
+        : '')
     . ($zillow
-        ? "Zillow details (status FOR_SALE means 'price' is the asking price; otherwise the home isn't for sale and 'price' is only an estimate): "
+        ? "Cached listing details (status FOR_SALE means 'price' is the asking price; otherwise the home isn't for sale and 'price' is only an estimate): "
             . json_encode(array_filter($zillow, static fn($v) => $v !== null && $v !== '')) . ". "
         : '')
     . (!$estimate
@@ -602,11 +628,11 @@ $prompt = "You are a friendly AI assistant for yhome.ai answering a homebuyer by
     . "Answer the buyer's question briefly, like a text message, under 240 characters, plain text. "
     . "Never include links, URLs, website names, email addresses, or phone numbers. "
     . "If asked about renovation cost, use the estimate above if available and say clearly it is not a quote. "
-    . "For listed facts about this home (price, beds, baths, size, year built, HOA, last sold, open_house), use only the facts above. "
-    . "If open_house is missing: if status is not FOR_SALE, say it isn't currently listed so there is no open house; if it is FOR_SALE, say no open house is listed right now and suggest asking the listing agent. "
-    . "For ADU, zoning, permits, schools, neighborhood, commute, city rules, buying or financing tips: answer helpfully from your own knowledge using lot size/city when useful, and say they should confirm with the city or an agent. "
+    . "For home facts (price, beds, baths, size, year built, lot, HOA, taxes, parking, heating, cooling, schools, vacant, terms, water, sewer, ADU notes, open_house), use only the facts above. Prefer agent-checked listing facts when they conflict with cached details. "
+    . "If a fact is missing (open house time, roof age, HVAC age, renovations, appliances, utilities cost, offers, disclosures, flood zone, etc.), say you do not have that yet — do not guess. "
+    . "If open_house is missing and status is FOR_SALE, say no open house is listed right now. If status is not FOR_SALE, say it isn't currently listed so there is no open house. "
     . "Don't pad answers by repeating beds/baths/sqft unless asked. Don't offer to contact the agent. "
-    . "After your text reply, on a new line write exactly OK if you answered from the facts/knowledge above, or NEED_INFO if you are missing the specific info the buyer asked for. "
+    . "After your text reply, on a new line write exactly OK if you answered from the facts above, or NEED_INFO if you are missing the specific info the buyer asked for. "
     . "Buyer asks: \"$body\"";
 
 $rawAnswer = askGemini($prompt);

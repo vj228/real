@@ -289,7 +289,8 @@ $facts = array_filter([
 ]);
 $hasEstimate = is_array($analysis) && !empty($analysis['rooms']);
 $multiEstimates = count($estimates) > 1;
-$pageTitle = $address . ' — Renovation estimate | yHome';
+// Prefer "Street, City | yHome" (drop state/ZIP) for a cleaner browser title.
+$pageTitle = trim((string) preg_replace('/,\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?\s*$/', '', $address)) . ' | yHome';
 ?>
 <!DOCTYPE html>
 <html lang="en">
