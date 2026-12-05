@@ -27,6 +27,11 @@ $userPages = [
         'path' => '/lead.php?id=2548',
         'note' => 'Questions + phones for one listing',
     ],
+    [
+        'title' => 'Sample leads (demo)',
+        'path' => '/sample-leads.php',
+        'note' => 'Shareable agent demo — Maggie / Miloann',
+    ],
 ];
 
 $adminPages = [
