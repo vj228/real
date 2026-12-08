@@ -70,27 +70,6 @@ function twilioSignatureValid(): bool {
     return $sig !== '' && hash_equals($expected, $sig);
 }
 if (!$yhTest && !twilioSignatureValid()) {
-    // TEMP debug — remove after alert test
-    $dbgUrl = 'https://' . ($_SERVER['HTTP_HOST'] ?? 'yhome.ai') . ($_SERVER['REQUEST_URI'] ?? '/sms/webhook.php');
-    $dbgParams = $_POST;
-    ksort($dbgParams);
-    foreach ($dbgParams as $k => $v) {
-        $dbgUrl .= $k . $v;
-    }
-    $dbgExpected = TWILIO_TOKEN === '' ? '(empty-token)' : base64_encode(hash_hmac('sha1', $dbgUrl, TWILIO_TOKEN, true));
-    error_log('twilio sig fail got=' . ($_SERVER['HTTP_X_TWILIO_SIGNATURE'] ?? '') . ' exp=' . $dbgExpected . ' url=' . $dbgUrl . ' tokenlen=' . strlen(TWILIO_TOKEN));
-    if (PHP_SAPI === 'cli') {
-        fwrite(STDERR, "SIGFAIL got=" . ($_SERVER['HTTP_X_TWILIO_SIGNATURE'] ?? '') . " exp=$dbgExpected tokenlen=" . strlen(TWILIO_TOKEN) . "\nurl=$dbgUrl\n");
-    }
-    @file_put_contents(__DIR__ . '/_sigdbg.txt', json_encode([
-        'host' => $_SERVER['HTTP_HOST'] ?? null,
-        'uri' => $_SERVER['REQUEST_URI'] ?? null,
-        'https' => $_SERVER['HTTPS'] ?? null,
-        'url' => $dbgUrl,
-        'tokenlen' => strlen(TWILIO_TOKEN),
-        'post_keys' => array_keys($_POST),
-        'ts' => date('c'),
-    ], JSON_PRETTY_PRINT));
     header('Content-Type: text/xml');
     echo '<Response></Response>';
     exit;
@@ -104,7 +83,7 @@ $upper = strtoupper($body);
 // Master switch for agent lead alerts (SMS + email together). OFF by default.
 // When false: leads still save and the bot still answers; agents get nothing.
 // Flip to true when the listing agent has consented to receive lead alerts.
-const LEAD_ALERTS_ENABLED = true;
+const LEAD_ALERTS_ENABLED = false;
 
 // Get or create subscriber row (consent tracking)
 $stmt = $db->prepare("SELECT * FROM sms_subscribers WHERE buyer_phone = ? AND twilio_number = ? LIMIT 1");
