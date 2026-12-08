@@ -166,6 +166,8 @@ if ($id <= 0 && $phoneParam !== '') {
         .lead-page .container { padding-top: 24px; max-width: 960px; }
         .lead-page h1 { margin: 8px 0 8px; font-size: clamp(1.45rem, 3vw, 1.9rem); letter-spacing: -0.03em; line-height: 1.2; }
         .lead-sub { margin: 0 0 20px; color: var(--muted); line-height: 1.45; }
+        .lead-sub a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
+        .lead-sub a:hover { text-decoration: underline; }
         .lead-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
         .lead-stat { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; min-width: 130px; }
         .lead-stat b { display: block; font-size: 1.4rem; letter-spacing: -0.02em; }
@@ -180,6 +182,8 @@ if ($id <= 0 && $phoneParam !== '') {
         .lead-a { margin: 0; color: var(--muted); white-space: pre-wrap; line-height: 1.4; }
         .lead-a strong { color: var(--accent-dark); font-weight: 700; }
         .lead-meta { margin: 0 0 6px; color: var(--muted); font-size: 0.82rem; }
+        .lead-meta a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
+        .lead-meta a:hover { text-decoration: underline; }
     </style>
 </head>
 <body>
@@ -421,7 +425,7 @@ if ($id <= 0) {
         </header>
 
         <h1>All buyer leads</h1>
-        <p class="lead-sub">Grouped by phone number · newest activity first. Click a phone to open that buyer’s thread (all addresses). Listing links open that home’s lead page.</p>
+        <p class="lead-sub">Grouped by phone number · newest activity first. Click a phone for the full thread. Address links open the shareable agent page (internal view next to each address).</p>
 
         <div class="lead-stats">
             <div class="lead-stat"><b><?= $totalPhones ?></b><span>Buyers</span></div>
