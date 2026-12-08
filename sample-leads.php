@@ -468,17 +468,17 @@ $sampleLeads = [
                 <div class="sl-phone" aria-label="Sample SMS conversation">
                     <div class="sl-phone__bar">Messages · yHome.ai</div>
                     <div class="sl-bubble sl-bubble--me">Hi</div>
-                    <div class="sl-bubble sl-bubble--bot">yhome.ai: Which home are you asking about? Reply with the street address (for example: 323 Santa Rosa Rd). Reply STOP to opt out.</div>
+                    <div class="sl-bubble sl-bubble--bot">yHome: Which home are you asking about? Reply with the street address (for example: 323 Santa Rosa Rd). Reply STOP to opt out.</div>
                     <div class="sl-bubble sl-bubble--me">11316 Miloann St</div>
-                    <div class="sl-bubble sl-bubble--bot">yhome.ai: Got it — <?= sample_h($streetCity) ?> — <?= sample_h($beds) ?> bed, <?= sample_h($baths) ?> bath, <?= sample_h($price) ?>. What would you like to know about this home?</div>
+                    <div class="sl-bubble sl-bubble--bot">yHome: Got it — <?= sample_h($streetCity) ?> — <?= sample_h($beds) ?> bed, <?= sample_h($baths) ?> bath, <?= sample_h($price) ?>. What would you like to know about this home?</div>
                     <div class="sl-bubble sl-bubble--me">Is there an HOA?</div>
-                    <div class="sl-bubble sl-bubble--bot">yhome.ai: No, there is no HOA ($0/month).</div>
+                    <div class="sl-bubble sl-bubble--bot">yHome: No, there is no HOA ($0/month).</div>
                 </div>
 
                 <div class="sl-alert">
                     <p class="sl-alert__label">Your lead alert</p>
                     <p class="sl-alert__body">
-                        yhome.ai lead for <?= sample_h($address) ?>: (626) 555-0142 asked “Is there an HOA?”
+                        yHome lead for <?= sample_h($address) ?>: (626) 555-0142 asked “Is there an HOA?”
                     </p>
                     <p class="sl-alert__note">
                         That text is the proof. You get the buyer’s number and the exact question — while they already got a fast answer.

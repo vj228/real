@@ -124,10 +124,13 @@ function setStatus($db, $from, $to, $status) {
 // Registered A2P 10DLC messaging service. Carriers filter (error 30007) texts that don't match the
 // campaign's sample messages, and the campaign declares no links or phone numbers in messages.
 const MESSAGING_SERVICE_SID = 'MGc049c9b7fadc8cbd2edc5ded01ad15ca';
+// Do not put "yhome.ai" in SMS bodies — Twilio/carriers flag that domain (30007) even on toll-free.
+const SMS_BRAND = 'yHome';
 
 function smsSafe($text) {
     $text = preg_replace('~(https?://|www\.)\S+~i', '', $text);
-    $text = preg_replace('/\b(?!yhome\.ai\b)[a-z0-9-]+\.(com|net|org|ai|io|co)\b/i', '', $text);
+    // Strip all domains including yhome.ai — that domain string alone triggers 30007.
+    $text = preg_replace('/\b[a-z0-9-]+\.(com|net|org|ai|io|co)\b/i', '', $text);
     $text = preg_replace('/\+?1?[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/', '', $text);
     return trim(preg_replace('/\s{2,}/', ' ', $text));
 }
@@ -498,8 +501,8 @@ function listingSummary($l) {
     return $facts === '' ? $l['address'] : "{$l['address']} — $facts";
 }
 
-// Keep first-touch copy aligned with the registered A2P sample messages.
-$askAddress = "yhome.ai: Which home are you asking about? Reply with the street address (for example: 323 Santa Rosa Rd). Reply STOP to opt out.";
+// First-touch copy (brand without .ai — domain string triggers carrier filter 30007).
+$askAddress = SMS_BRAND . ": Which home are you asking about? Reply with the street address (for example: 323 Santa Rosa Rd). Reply STOP to opt out.";
 
 // Which house: one named in this message, else the last one this buyer asked about.
 $listing = findListingInText($db, $body);
@@ -547,7 +550,7 @@ if ($status !== 'confirmed') {
 if (!$justPicked && preg_match('/^\s*\d{1,6}\s+[A-Za-z]/', $body)) {
     $listing = lookupAndSaveListing($db, $body);
     if (!$listing) {
-        $msg = "yhome.ai: I couldn't find that address. Please check it and include the city (for example: 323 Santa Rosa Rd, Arcadia). Reply STOP to opt out.";
+        $msg = SMS_BRAND . ": I couldn't find that address. Please check it and include the city (for example: 323 Santa Rosa Rd, Arcadia). Reply STOP to opt out.";
         $msg = sendBuyerSms($db, $from, $to, $msg);
         logLead($db, 0, $from, 'out', $msg);
         twimlOk();
@@ -559,7 +562,7 @@ if (!$justPicked && preg_match('/^\s*\d{1,6}\s+[A-Za-z]/', $body)) {
 // --- No house yet: ask for the address ---
 if (!$listing) {
     $msg = preg_match('/\b\d{1,6}\s+[A-Za-z]/', $body)
-        ? "yhome.ai: I couldn't find that address. Please reply with the street address as shown on the listing page (for example: 323 Santa Rosa Rd). Reply STOP to opt out."
+        ? SMS_BRAND . ": I couldn't find that address. Please reply with the street address as shown on the listing page (for example: 323 Santa Rosa Rd). Reply STOP to opt out."
         : $askAddress;
     $msg = sendBuyerSms($db, $from, $to, $msg);
     logLead($db, 0, $from, 'out', $msg);
@@ -568,7 +571,7 @@ if (!$listing) {
 
 // --- They just named the house: confirm it ---
 if ($justPicked) {
-    $msg = "yhome.ai: Got it — " . listingSummary($listing) . ". What would you like to know about this home? Reply STOP to opt out.";
+    $msg = SMS_BRAND . ": Got it — " . listingSummary($listing) . ". What would you like to know about this home? Reply STOP to opt out.";
     $msg = sendBuyerSms($db, $from, $to, $msg);
     logLead($db, $listingId, $from, 'out', $msg);
     twimlOk();
@@ -576,7 +579,7 @@ if ($justPicked) {
 
 // --- Greeting while a home is already remembered: reply without using Gemini ---
 if (preg_match('/^(hi|hii+|hello|hey|yo|sup|good\s*(morning|afternoon|evening))[!?.]*$/i', $body)) {
-    $msg = "yhome.ai: Still helping with " . listingSummary($listing) . ". What would you like to know about this home? Reply STOP to opt out.";
+    $msg = SMS_BRAND . ": Still helping with " . listingSummary($listing) . ". What would you like to know about this home? Reply STOP to opt out.";
     $msg = sendBuyerSms($db, $from, $to, $msg);
     logLead($db, $listingId, $from, 'out', $msg);
     twimlOk();
@@ -646,8 +649,8 @@ $rawAnswer = askGemini($prompt);
 $needsInfo = (bool) preg_match('/\bNEED_INFO\b/i', $rawAnswer) || $rawAnswer === '';
 $answer = trim(preg_replace('/\b(NEED_INFO|OK)\b/i', '', $rawAnswer));
 $answer = $answer === ''
-    ? "yhome.ai: Sorry, I couldn't pull that up right now."
-    : "yhome.ai: " . rtrim(smsSafe($answer));
+    ? SMS_BRAND . ": Sorry, I couldn't pull that up right now."
+    : SMS_BRAND . ": " . rtrim(smsSafe($answer));
 if ($needsInfo || answerNeedsInfo($answer)) {
     flagLeadCannotAnswer($db, $inboundLeadId, $listingId);
     $needsInfo = true;
@@ -661,7 +664,7 @@ if (AGENT_ALERTS && $agentPhone !== '') {
     $stmt = $db->prepare("SELECT COUNT(*) FROM sms_leads WHERE listing_id = ? AND buyer_phone = ? AND direction = 'out'");
     $stmt->execute([$listingId, $from]);
     if ((int) $stmt->fetchColumn() <= 2) {
-        sendSms($agentPhone, $to, "yhome.ai lead for {$listing['address']}: $from asked \"$body\"");
+        sendSms($agentPhone, $to, SMS_BRAND . " lead for {$listing['address']}: $from asked \"$body\"");
     }
 }
 
