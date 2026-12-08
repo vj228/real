@@ -33,6 +33,14 @@ function al_phone(?string $phone): string
     return $phone !== '' ? $phone : '—';
 }
 
+/** Fake / lab numbers — never show these on the agent-facing leads page. */
+function al_is_test_buyer(?string $phone): bool
+{
+    $phone = trim((string) $phone);
+    // Twilio-style 555 test range + sms/test.php buyer.
+    return (bool) preg_match('/^\+1555\d{7}$/', $phone);
+}
+
 /**
  * @param list<array<string,mixed>> $all
  * @return list<array{id:int,buyer_phone:string,message:string,cannot_answer:int,created_at:string,reply:?string,listing_id:int}>
@@ -165,6 +173,9 @@ $paired = al_pair_rows($raw);
 $byPhone = [];
 foreach ($paired as $r) {
     $phone = trim((string) ($r['buyer_phone'] ?? ''));
+    if (al_is_test_buyer($phone)) {
+        continue;
+    }
     $key = $phone !== '' ? $phone : '__unknown__';
     if (!isset($byPhone[$key])) {
         $byPhone[$key] = [
