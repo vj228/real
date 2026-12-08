@@ -161,20 +161,32 @@ function sendSms($toNumber, $fromNumber, $text) {
     return curl_exec($ch);
 }
 
-// Carriers (Twilio 30007) expect opt-out language on the initial outbound to each buyer.
+// Strip trailing STOP line (templates often include it; we only keep it on the first outbound).
+function stripOptOut($text) {
+    return trim(preg_replace('/\s*Reply STOP to opt out\.?/i', '', $text));
+}
+
+// Carriers expect opt-out language on the first outbound to each buyer.
 function withOptOut($text) {
-    if (preg_match('/reply\s+STOP\s+to\s+opt\s+out/i', $text)) {
-        return $text;
-    }
+    $text = stripOptOut($text);
     return rtrim($text) . "\nReply STOP to opt out.";
 }
 
-// Buyer replies — STOP language for real SMS only (skip on web chat).
+// True when we have not yet sent any outbound SMS to this buyer.
+function isFirstBuyerOutbound($db, $buyerPhone) {
+    $stmt = $db->prepare("SELECT COUNT(*) FROM sms_leads WHERE buyer_phone = ? AND direction = 'out'");
+    $stmt->execute([$buyerPhone]);
+    return (int) $stmt->fetchColumn() === 0;
+}
+
+// Buyer replies — STOP language only on the first SMS of a conversation (skip on web chat).
 function sendBuyerSms($db, $toNumber, $fromNumber, $text) {
     if (defined('YH_SMS_WEB')) {
-        $text = trim(preg_replace('/\s*Reply STOP to opt out\.?/i', '', $text));
-    } else {
+        $text = stripOptOut($text);
+    } elseif (isFirstBuyerOutbound($db, $toNumber)) {
         $text = withOptOut($text);
+    } else {
+        $text = stripOptOut($text);
     }
     sendSms($toNumber, $fromNumber, $text);
     return $text;
