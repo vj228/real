@@ -243,6 +243,13 @@ function rapidGet($path, array $params) {
 // Street-type words used to spot "123 Main St Arcadia" (city after the street type).
 const ADDRESS_STREET_TYPES = ['st', 'street', 'ave', 'avenue', 'rd', 'road', 'dr', 'drive', 'blvd', 'ln', 'lane', 'way', 'ct', 'court', 'pl', 'place', 'ter', 'terrace', 'cir', 'circle'];
 
+// House number + street token. Allows ordinal streets like "2335 6th ..." (digit after the number).
+const ADDRESS_HOUSE_STREET_RE = '/\b(\d{1,6})\s+(?:\d{1,3}(?:st|nd|rd|th)\b|[A-Za-z])/i';
+
+function looksLikeStreetAddress($text) {
+    return (bool) preg_match(ADDRESS_HOUSE_STREET_RE, $text);
+}
+
 // True when the buyer included city + state + ZIP (e.g. Arcadia, CA 91007).
 function addressHasFullPlace($text) {
     return (bool) preg_match(
@@ -302,12 +309,22 @@ function cityMatchesListing($userText, $listingAddress) {
 function zillowAddressUrl($text) {
     $text = trim(preg_replace('/\s+/', ' ', $text));
     // Normalize "123 Main St Arcadia CA 91007" -> "123 Main St, Arcadia, CA 91007".
-    if (!str_contains($text, ',') && preg_match(
-        '/^(.+?\b(?:' . implode('|', ADDRESS_STREET_TYPES) . ')\b\.?)\s+([A-Za-z][A-Za-z\.\s]+?)\s+([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$/i',
-        $text,
-        $m
-    )) {
-        $text = trim($m[1]) . ', ' . trim($m[2]) . ', ' . strtoupper($m[3]) . ' ' . $m[4];
+    // Also handles ordinal streets: "2335 6th Arcadia CA 91006".
+    if (!str_contains($text, ',')) {
+        $streetTypes = implode('|', ADDRESS_STREET_TYPES);
+        if (preg_match(
+            '/^(.+?\b(?:' . $streetTypes . ')\b\.?)\s+([A-Za-z][A-Za-z\.\s]+?)\s+([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$/i',
+            $text,
+            $m
+        )) {
+            $text = trim($m[1]) . ', ' . trim($m[2]) . ', ' . strtoupper($m[3]) . ' ' . $m[4];
+        } elseif (preg_match(
+            '/^(\d{1,6}\s+\d{1,3}(?:st|nd|rd|th))\s+([A-Za-z][A-Za-z\.\s]+?)\s+([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$/i',
+            $text,
+            $m
+        )) {
+            $text = trim($m[1]) . ', ' . trim($m[2]) . ', ' . strtoupper($m[3]) . ' ' . $m[4];
+        }
     }
     $slug = trim(preg_replace('/[^A-Za-z0-9,]+/', '-', $text), '-');
     return 'https://www.zillow.com/homes/' . $slug . '_rb/';
@@ -551,7 +568,7 @@ function findListingInText($db, $text, $anyStatus = false) {
     if (preg_match('~house\.php\?id=(\d+)~i', $text, $m)) {
         return loadListing($db, (int) $m[1]);
     }
-    if (!preg_match('/\b(\d{1,6})\s+[A-Za-z]/', $text, $m)) {
+    if (!preg_match(ADDRESS_HOUSE_STREET_RE, $text, $m)) {
         return null;
     }
     $stmt = $db->prepare("SELECT * FROM zillow_sale_listings WHERE "
@@ -642,7 +659,7 @@ if ($status !== 'confirmed') {
 }
 
 // --- An address that isn't an active listing: check the DB, then RapidAPI, and save it ---
-if (!$justPicked && preg_match('/^\s*\d{1,6}\s+[A-Za-z]/', $body)) {
+if (!$justPicked && looksLikeStreetAddress($body)) {
     if (!addressHasFullPlace($body)) {
         $msg = sendBuyerSms($db, $from, $to, $askAddressNeedCity);
         logLead($db, 0, $from, 'out', $msg);
@@ -660,7 +677,7 @@ if (!$justPicked && preg_match('/^\s*\d{1,6}\s+[A-Za-z]/', $body)) {
 
 // --- No house yet: ask for the address ---
 if (!$listing) {
-    if (preg_match('/\b\d{1,6}\s+[A-Za-z]/', $body)) {
+    if (looksLikeStreetAddress($body)) {
         $msg = addressHasFullPlace($body) ? $askAddressNotFound : $askAddressNeedCity;
     } else {
         $msg = $askAddress;
