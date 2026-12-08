@@ -129,9 +129,9 @@ const SMS_BRAND = 'yHome';
 
 function smsSafe($text) {
     $text = preg_replace('~(https?://|www\.)\S+~i', '', $text);
-    // Strip all domains including yhome.ai — that domain string alone triggers 30007.
+    // Strip domains including yhome.ai — that domain string alone triggers 30007.
+    // Keep phone numbers so we can share the listing agent's contact when asked.
     $text = preg_replace('/\b[a-z0-9-]+\.(com|net|org|ai|io|co)\b/i', '', $text);
-    $text = preg_replace('/\+?1?[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/', '', $text);
     return trim(preg_replace('/\s{2,}/', ' ', $text));
 }
 
@@ -266,7 +266,72 @@ function addressHasCity($text) {
     return addressHasFullPlace($text);
 }
 
-// City token from buyer text: after comma, or the word(s) after the street type.
+// Normalize buyer/listing address text: lowercase, strip punctuation, drop noise tokens.
+// Keeps house number, street name pieces (incl. 6th), city, and ZIP. Ignores direction + street suffix.
+function normalizeAddressTokens(string $text): array
+{
+    $text = strtolower($text);
+    $text = preg_replace('/[^a-z0-9\s]/', ' ', $text) ?? '';
+    $words = preg_split('/\s+/', trim($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $skip = array_merge(
+        ADDRESS_STREET_TYPES,
+        ['n', 's', 'e', 'w', 'north', 'south', 'east', 'west', 'ca', 'california', 'the', 'and', 'of']
+    );
+    $house = null;
+    $zip = null;
+    $core = [];
+    foreach ($words as $w) {
+        // First number is always the house (incl. 5-digit streets like 11316).
+        // A later 5-digit token is the ZIP — never treat the street number as ZIP.
+        if (preg_match('/^\d{1,6}$/', $w)) {
+            if ($house === null) {
+                $house = $w;
+            } elseif (preg_match('/^\d{5}$/', $w)) {
+                $zip = $w;
+            }
+            continue;
+        }
+        if (preg_match('/^\d{9}$/', $w)) {
+            // ZIP+4 with punctuation already stripped (910061234).
+            if ($house === null) {
+                $house = substr($w, 0, 5);
+            } else {
+                $zip = substr($w, 0, 5);
+            }
+            continue;
+        }
+        if (in_array($w, $skip, true)) {
+            continue;
+        }
+        $core[] = $w;
+    }
+    return ['house' => $house, 'zip' => $zip, 'core' => array_values(array_unique($core)), 'words' => $words];
+}
+
+// Loose match: same house number + shared street-name token; ZIP if the buyer provided one.
+// "2335 6th Arcadia ca 91006" matches "2335 S 6th Ave, Arcadia, CA 91006".
+// "11316 miloann arcadia" matches "11316 Miloann St, Arcadia, CA 91006".
+function addressesMatchLoose(string $buyerText, string $listingAddress): bool
+{
+    $a = normalizeAddressTokens($buyerText);
+    $b = normalizeAddressTokens($listingAddress);
+    if ($a['house'] === null || $b['house'] === null || $a['house'] !== $b['house']) {
+        return false;
+    }
+    if ($a['zip'] !== null && $b['zip'] !== null && $a['zip'] !== $b['zip']) {
+        return false;
+    }
+    // Shared core token that isn't only a 2-letter leftover (street name like miloann / 6th).
+    $shared = array_intersect($a['core'], $b['core']);
+    foreach ($shared as $tok) {
+        if (strlen((string) $tok) >= 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// City token from buyer text: after comma, or a known city word in the normalized tokens.
 function buyerCityHint($text) {
     if (preg_match('/,\s*([A-Za-z][A-Za-z\s\.]+?)(?:,|\b[A-Z]{2}\b|\b\d{5}\b|$)/', $text, $m)) {
         $city = strtolower(trim($m[1]));
@@ -287,16 +352,31 @@ function buyerCityHint($text) {
 function cityMatchesListing($userText, $listingAddress) {
     $hint = buyerCityHint($userText);
     if ($hint === null || $hint === '') {
+        // Also accept bare city tokens from loose normalization (e.g. "11316 miloann arcadia").
+        $a = normalizeAddressTokens($userText);
+        $b = normalizeAddressTokens($listingAddress);
+        foreach ($a['core'] as $tok) {
+            if (strlen($tok) < 4) {
+                continue;
+            }
+            // Skip tokens that look like street names already required by addressesMatchLoose.
+            if (in_array($tok, $b['core'], true) && preg_match('/^[a-z]{4,}$/', $tok)) {
+                // If buyer included a city-like word present in listing, OK.
+                $parts = array_map('trim', explode(',', (string) $listingAddress));
+                $listingCity = strtolower($parts[1] ?? '');
+                if ($listingCity !== '' && str_contains($listingCity, $tok)) {
+                    return true;
+                }
+            }
+        }
         return true;
     }
     $addr = strtolower((string) $listingAddress);
-    // Prefer the city segment between the first and second comma: "Street, City, ST ZIP".
     $parts = array_map('trim', explode(',', (string) $listingAddress));
     $listingCity = strtolower($parts[1] ?? '');
     if ($listingCity !== '' && (str_contains($listingCity, $hint) || str_contains($hint, $listingCity))) {
         return true;
     }
-    // Fallback: whole-address contains the buyer city words.
     foreach (preg_split('/\s+/', $hint) as $w) {
         if (strlen($w) >= 3 && !str_contains($addr, $w)) {
             return false;
@@ -330,27 +410,9 @@ function zillowAddressUrl($text) {
     return 'https://www.zillow.com/homes/' . $slug . '_rb/';
 }
 
-// Zillow resolves loose addresses to its closest match ("1212 S Santa Anita" -> "1212 N Santa Anita"),
-// so require the same house number, a shared street word, and no conflicting direction.
+// Loose street compare for RapidAPI results (direction/suffix optional).
 function sameStreetAddress($text, $street) {
-    $norm = static function ($s) {
-        $map = ['north' => 'n', 'south' => 's', 'east' => 'e', 'west' => 'w'];
-        $words = preg_split('/[^a-z0-9]+/', strtolower($s), -1, PREG_SPLIT_NO_EMPTY);
-        return array_map(static fn($w) => $map[$w] ?? $w, $words);
-    };
-    $a = $norm($text);
-    $b = $norm($street);
-    if (!$a || !$b || $a[0] !== $b[0]) {
-        return false;
-    }
-    $dirs = ['n', 's', 'e', 'w'];
-    $dirA = array_values(array_intersect(array_slice($a, 1, 2), $dirs));
-    $dirB = array_values(array_intersect(array_slice($b, 1, 2), $dirs));
-    if ($dirA && $dirB && $dirA[0] !== $dirB[0]) {
-        return false;
-    }
-    $generic = array_merge($dirs, ADDRESS_STREET_TYPES);
-    return (bool) array_intersect(array_diff(array_slice($a, 1), $generic), array_diff(array_slice($b, 1), $generic));
+    return addressesMatchLoose($text, $street);
 }
 
 // Property details for a zpid or Zillow URL (1 API call), trimmed to what the bot needs.
@@ -562,41 +624,61 @@ function loadListing($db, $id) {
     return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
-// Match a yhome.ai house link or a street address ("323 Santa Rosa Rd, Arcadia, CA 91007") to a listing:
-// active and SMS-saved ones by default, or any row (including off-market) with $anyStatus.
+// Match a yhome.ai house link or a street address to a listing.
+// Normalizes buyer text and matches house number + street name (+ ZIP when provided).
 function findListingInText($db, $text, $anyStatus = false) {
     if (preg_match('~house\.php\?id=(\d+)~i', $text, $m)) {
         return loadListing($db, (int) $m[1]);
     }
-    if (!preg_match(ADDRESS_HOUSE_STREET_RE, $text, $m)) {
+    $parts = normalizeAddressTokens($text);
+    if ($parts['house'] === null) {
         return null;
     }
     $stmt = $db->prepare("SELECT * FROM zillow_sale_listings WHERE "
         . ($anyStatus ? "1" : "(is_active = 1 OR search_query = 'sms')") . " AND address LIKE ?");
-    $stmt->execute([$m[1] . ' %']);
+    $stmt->execute([$parts['house'] . ' %']);
     $candidates = $stmt->fetchAll(PDO::FETCH_ASSOC);
     if (!$candidates) {
-        return null;
+        // Also try "123 S ..." style where number isn't at the very start after trim quirks.
+        $stmt = $db->prepare("SELECT * FROM zillow_sale_listings WHERE "
+            . ($anyStatus ? "1" : "(is_active = 1 OR search_query = 'sms')") . " AND address LIKE ?");
+        $stmt->execute(['% ' . $parts['house'] . ' %']);
+        $candidates = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
-    // Drop listings in the wrong city when the buyer named one (stops Arcadia → Dunellen, NJ).
-    $candidates = array_values(array_filter(
-        $candidates,
-        static fn(array $c): bool => cityMatchesListing($text, (string) ($c['address'] ?? ''))
-    ));
     if (!$candidates) {
         return null;
     }
-    $skip = array_merge(ADDRESS_STREET_TYPES, ['the', 'and', 'ca', 'house', 'home', 'about', 'for']);
-    $words = array_diff(preg_split('/[^a-z]+/', strtolower($text), -1, PREG_SPLIT_NO_EMPTY), $skip);
-    $best = null;
-    $bestScore = 0;
-    $tie = false;
+    $matches = [];
     foreach ($candidates as $c) {
-        $addrWords = preg_split('/[^a-z]+/', strtolower((string) $c['address']), -1, PREG_SPLIT_NO_EMPTY);
-        $score = count(array_intersect(array_unique($words), array_diff($addrWords, $skip)));
+        $addr = (string) ($c['address'] ?? '');
+        if (!addressesMatchLoose($text, $addr)) {
+            continue;
+        }
+        if (!cityMatchesListing($text, $addr)) {
+            continue;
+        }
+        $matches[] = $c;
+    }
+    if (count($matches) === 1) {
+        return $matches[0];
+    }
+    if ($matches === []) {
+        return null;
+    }
+    // Prefer ZIP / more token overlap when multiple rows share the house number.
+    $best = null;
+    $bestScore = -1;
+    $tie = false;
+    $buyer = normalizeAddressTokens($text);
+    foreach ($matches as $c) {
+        $list = normalizeAddressTokens((string) $c['address']);
+        $score = count(array_intersect($buyer['core'], $list['core']));
+        if ($buyer['zip'] && $list['zip'] && $buyer['zip'] === $list['zip']) {
+            $score += 5;
+        }
         if ($score > $bestScore) {
             [$best, $bestScore, $tie] = [$c, $score, false];
-        } elseif ($score === $bestScore && $score > 0) {
+        } elseif ($score === $bestScore) {
             $tie = true;
         }
     }
@@ -660,6 +742,7 @@ if ($status !== 'confirmed') {
 
 // --- An address that isn't an active listing: check the DB, then RapidAPI, and save it ---
 if (!$justPicked && looksLikeStreetAddress($body)) {
+    // DB loose-match already ran above. For API lookup, ask for city/state/ZIP if missing.
     if (!addressHasFullPlace($body)) {
         $msg = sendBuyerSms($db, $from, $to, $askAddressNeedCity);
         logLead($db, 0, $from, 'out', $msg);
@@ -736,6 +819,7 @@ $stmt = $db->prepare("SELECT total_low, total_high FROM ai_analyses WHERE listin
 $stmt->execute([$listingId]);
 $estimate = $stmt->fetch(PDO::FETCH_ASSOC);
 $agentName = trim((string) ($listing['listing_agent_name'] ?? '')) ?: 'the listing agent';
+$agentPhone = trim((string) ($listing['listing_agent_phone'] ?? ''));
 $zillow = homeFacts($db, $listing);
 if ($zillow) {
     unset($zillow['img'], $zillow['url'], $zillow['address'], $zillow['row']);
@@ -754,16 +838,37 @@ if ($street !== '') {
 }
 if ($smsListing) {
     $agentName = trim((string) ($smsListing['agent_name'] ?? '')) ?: $agentName;
+    if (trim((string) ($smsListing['agent_phone'] ?? '')) !== '') {
+        $agentPhone = trim((string) $smsListing['agent_phone']);
+    }
 }
 
+// Agent contact is a buy signal — never refuse. Answer from listing data when present.
+if (preg_match('/\b(agent|realtor|broker|listing\s*agent|contact|phone|call\s+me|tour)\b/i', $body)) {
+    if ($agentPhone !== '') {
+        $who = ($agentName !== '' && strtolower($agentName) !== 'the listing agent') ? $agentName : 'the listing agent';
+        $answer = SMS_BRAND . ": The listing agent is $who, $agentPhone. Want me to have them call you to book a tour?";
+        $needsInfo = false;
+    } else {
+        $answer = SMS_BRAND . ": The listing agent will contact you directly about this home.";
+        $needsInfo = true;
+        flagLeadCannotAnswer($db, $inboundLeadId, $listingId);
+    }
+    $answer = sendBuyerSms($db, $from, $to, $answer);
+    logLead($db, $listingId, $from, 'out', $answer, $needsInfo);
+    // Fall through to optional AGENT_ALERTS below.
+} else {
 $prompt = "You are a friendly AI assistant for yhome.ai answering a homebuyer by text about the home at {$listing['address']}. "
     . "Facts: list price " . ($listing['list_price'] !== null ? '$' . number_format((float) $listing['list_price']) : 'unknown')
     . ", beds " . ($listing['beds'] ?? 'unknown') . ", baths " . ($listing['baths'] ?? 'unknown')
-    . ", sqft " . ($listing['sqft'] ?? 'unknown') . ". "
+    . ", sqft " . ($listing['sqft'] ?? 'unknown')
+    . ", HOA " . (($listing['hoa_fee'] !== null && $listing['hoa_fee'] !== '') ? ('$' . number_format((float) $listing['hoa_fee']) . '/month') : 'unknown') . ". "
+    . "Listing agent name: $agentName. Listing agent phone: " . ($agentPhone !== '' ? $agentPhone : 'not in data') . ". "
     . ($smsListing
         ? "Agent-checked listing facts (preferred when present): "
             . json_encode(array_filter([
                 'agent_name' => $smsListing['agent_name'] ?? null,
+                'agent_phone' => $smsListing['agent_phone'] ?? null,
                 'price' => $smsListing['price'] ?? null,
                 'beds' => $smsListing['beds'] ?? null,
                 'baths' => $smsListing['baths'] ?? null,
@@ -780,14 +885,15 @@ $prompt = "You are a friendly AI assistant for yhome.ai answering a homebuyer by
         : ((int) $estimate['total_high'] > 0
             ? "yhome.ai AI renovation estimate from listing media: $" . number_format((int) $estimate['total_low']) . " – $" . number_format((int) $estimate['total_high']) . ". "
             : "yhome.ai AI estimate from listing media found no visible renovation work needed (looks move-in ready); hidden issues need an inspection. "))
-    . "Listing agent: $agentName. "
     . "Answer the buyer's question briefly, like a text message, under 240 characters, plain text. "
-    . "Never include links, URLs, website names, email addresses, or phone numbers. "
+    . "Answer ONLY what was asked — do not add unrelated facts (example: if asked about schools, do not mention open house, HOA, or price unless asked). "
+    . "Never include links, URLs, or website names. "
+    . "If asked for the agent/realtor/broker contact: never refuse. If agent phone is in the facts, give the agent name and phone and offer to connect them or book a tour. If agent phone is not in the facts, say the listing agent will contact the buyer directly and mark NEED_INFO. "
     . "If asked about renovation cost, use the estimate above if available and say clearly it is not a quote. "
     . "For home facts (price, beds, baths, size, year built, lot, HOA, taxes, parking, heating, cooling, schools, vacant, terms, water, sewer, ADU notes, open_house), use only the facts above. Prefer agent-checked listing facts when they conflict with cached details. "
     . "If a fact is missing (open house time, roof age, HVAC age, renovations, appliances, utilities cost, offers, disclosures, flood zone, etc.), say you do not have that yet — do not guess. "
-    . "If open_house is missing and status is FOR_SALE, say no open house is listed right now. If status is not FOR_SALE, say it isn't currently listed so there is no open house. "
-    . "Don't pad answers by repeating beds/baths/sqft unless asked. Don't offer to contact the agent. "
+    . "Only mention open house when the buyer asks about open house. If they ask and open_house is missing: if status is FOR_SALE, say no open house is listed right now; if not FOR_SALE, say it isn't currently listed so there is no open house. "
+    . "Don't pad answers by repeating beds/baths/sqft unless asked. "
     . "After your text reply, on a new line write exactly OK if you answered from the facts above, or NEED_INFO if you are missing the specific info the buyer asked for. "
     . "Buyer asks: \"$body\"";
 
@@ -803,9 +909,9 @@ if ($needsInfo || answerNeedsInfo($answer)) {
 }
 $answer = sendBuyerSms($db, $from, $to, $answer);
 logLead($db, $listingId, $from, 'out', $answer, $needsInfo);
+}
 
 // --- Agent alert: first question from this buyer for this listing ---
-$agentPhone = trim((string) ($listing['listing_agent_phone'] ?? ''));
 if (AGENT_ALERTS && $agentPhone !== '') {
     $stmt = $db->prepare("SELECT COUNT(*) FROM sms_leads WHERE listing_id = ? AND buyer_phone = ? AND direction = 'out'");
     $stmt->execute([$listingId, $from]);
