@@ -392,7 +392,7 @@ if ($id <= 0) {
         </header>
 
         <h1>All buyer leads</h1>
-        <p class="lead-sub">Grouped by phone number · newest activity first. Click a phone to see every message from that buyer.</p>
+        <p class="lead-sub">Grouped by phone number · newest activity first. Click a phone to open the listing thread (or the full phone thread if no listing yet).</p>
 
         <div class="lead-stats">
             <div class="lead-stat"><b><?= $totalPhones ?></b><span>Buyers</span></div>
@@ -420,7 +420,10 @@ if ($id <= 0) {
                             $listingId = (int) $r['listing_id'];
                             $when = (string) $r['last_at'];
                             $need = (int) $r['need_count'] > 0;
-                            $href = '/lead.php?phone=' . rawurlencode($phone);
+                            // Prefer listing detail when we have one; otherwise full phone thread.
+                            $href = $listingId > 0
+                                ? '/lead.php?id=' . $listingId
+                                : '/lead.php?phone=' . rawurlencode($phone);
                             ?>
                             <tr class="<?= $need ? 'is-need' : '' ?>">
                                 <td><?= lead_h($when !== '' ? date('M j, Y g:ia', strtotime($when)) : '—') ?></td>
