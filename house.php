@@ -221,7 +221,11 @@ if (!$listing) {
     echo 'Listing not found.';
     exit;
 }
-if ((int) ($listing['is_active'] ?? 0) !== 1) {
+// Public houses index only shows is_active=1. SMS-captured rows stay is_active=0 so they
+// stay off that index, but lead "View listing" links must still open the detail page.
+$isActive = (int) ($listing['is_active'] ?? 0) === 1;
+$isSmsCaptured = ($listing['search_query'] ?? '') === 'sms';
+if (!$isActive && !$isSmsCaptured) {
     http_response_code(404);
     echo 'This listing is no longer active.';
     exit;
