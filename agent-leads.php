@@ -148,11 +148,11 @@ $smsLabel = '+1 (888) 288-2807';
 $houseUrl = '/house.php?id=' . $id;
 $facts = array_filter([$price, $beds !== '' ? $beds . ' bed' : '', $baths !== '' ? $baths . ' bath' : '', $sqft !== '' ? $sqft . ' sqft' : '']);
 
-// Live Q&A for this listing (skip internal test buyer).
+// Live Q&A for this listing (every buyer phone that asked).
 $stmt = $pdo->prepare(
     "SELECT id, listing_id, buyer_phone, direction, message, cannot_answer, created_at
      FROM sms_leads
-     WHERE listing_id = ? AND buyer_phone != '+15550001234'
+     WHERE listing_id = ?
      ORDER BY id ASC
      LIMIT 2000"
 );
