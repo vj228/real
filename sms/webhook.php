@@ -80,7 +80,7 @@ $to    = $_POST['To']   ?? '';   // your Twilio number
 $body  = trim($_POST['Body'] ?? '');
 $upper = strtoupper($body);
 
-// Master switch for agent lead alerts (SMS + email together). OFF by default.
+// Master switch for agent lead alert email. OFF by default.
 // When false: leads still save and the bot still answers; agents get nothing.
 // Flip to true when the listing agent has consented to receive lead alerts.
 const LEAD_ALERTS_ENABLED = false;
@@ -211,7 +211,8 @@ function isFirstListingQuestion(PDO $db, int $listingId, string $buyerPhone, int
 }
 
 /**
- * Once per new lead (first question): SMS + email to listing agent.
+ * Once per new lead (first question): email the listing agent.
+ * SMS alerts are paused (toll-free carrier filters). Email only for now.
  * Skips when LEAD_ALERTS_ENABLED is false, or YH_SMS_TEST (demo / test.php / ask.php).
  * Failures are logged only — never break the buyer reply.
  */
@@ -244,7 +245,7 @@ function maybeSendLeadAlerts(
     if ($agentEmail === '') {
         $agentEmail = trim((string) ($listing['listing_agent_email'] ?? ''));
     }
-    if ($agentPhone === '' && $agentEmail === '') {
+    if ($agentEmail === '' || !filter_var($agentEmail, FILTER_VALIDATE_EMAIL)) {
         return;
     }
 
@@ -260,50 +261,28 @@ function maybeSendLeadAlerts(
     } elseif ($listing['list_price'] !== null && $listing['list_price'] !== '') {
         $price = '$' . number_format((float) $listing['list_price']);
     }
-    $qShort = $question;
-    if (mb_strlen($qShort) > 80) {
-        $qShort = mb_substr($qShort, 0, 77) . '...';
-    }
     $leadsUrl = 'https://yhome.ai/agent-leads.php?id=' . $listingId;
 
-    // SMS to agent (from toll-free). Do not include yhome.ai — that domain alone
-    // triggers carrier filter 30007 on toll-free. Full URL stays in the email.
-    if ($agentPhone !== '') {
-        $smsBody = "yHome new lead: $buyerLabel asked '$qShort' about $street. Agent leads id=$listingId";
-        try {
-            $raw = sendSms($agentPhone, '+18882882807', $smsBody, false);
-            $decoded = json_decode($raw, true);
-            if (is_array($decoded) && !empty($decoded['error_code'])) {
-                error_log('lead alert SMS failed: ' . $raw);
-            }
-        } catch (Throwable $e) {
-            error_log('lead alert SMS exception: ' . $e->getMessage());
+    $subject = 'New lead: buyer asked about ' . $street;
+    $lines = [
+        'You have a new lead.',
+        '',
+        'Buyer: ' . $buyerLabel,
+        "Asked: '" . $question . "'",
+        'Listing: ' . ($address !== '' ? $address : $street) . ($price !== '' ? ' — ' . $price : ''),
+        'The buyer already got an instant answer.',
+        '',
+        'See all leads: ' . $leadsUrl,
+    ];
+    $headers = "From: yHome <noreply@yhome.ai>\r\n"
+        . "MIME-Version: 1.0\r\n"
+        . "Content-Type: text/plain; charset=UTF-8\r\n";
+    try {
+        if (!@mail($agentEmail, $subject, implode("\n", $lines), $headers)) {
+            error_log('lead alert email failed to ' . $agentEmail);
         }
-    }
-
-    // Email to agent.
-    if ($agentEmail !== '' && filter_var($agentEmail, FILTER_VALIDATE_EMAIL)) {
-        $subject = 'New lead: buyer asked about ' . $street;
-        $lines = [
-            'You have a new lead.',
-            '',
-            'Buyer: ' . $buyerLabel,
-            "Asked: '" . $question . "'",
-            'Listing: ' . ($address !== '' ? $address : $street) . ($price !== '' ? ' — ' . $price : ''),
-            'The buyer already got an instant answer.',
-            '',
-            'See all leads: ' . $leadsUrl,
-        ];
-        $headers = "From: yHome <noreply@yhome.ai>\r\n"
-            . "MIME-Version: 1.0\r\n"
-            . "Content-Type: text/plain; charset=UTF-8\r\n";
-        try {
-            if (!@mail($agentEmail, $subject, implode("\n", $lines), $headers)) {
-                error_log('lead alert email failed to ' . $agentEmail);
-            }
-        } catch (Throwable $e) {
-            error_log('lead alert email exception: ' . $e->getMessage());
-        }
+    } catch (Throwable $e) {
+        error_log('lead alert email exception: ' . $e->getMessage());
     }
 }
 
