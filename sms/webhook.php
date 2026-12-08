@@ -200,10 +200,10 @@ function askGemini($prompt) {
     $req = json_encode(['contents' => [['parts' => [['text' => $prompt]]]]]);
     foreach (SMS_AI_MODELS as $model) {
         $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent?key=' . GEMINI_KEY);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
             CURLOPT_POSTFIELDS => $req,
             CURLOPT_TIMEOUT => 40,
         ]);
@@ -726,7 +726,7 @@ if (in_array($upper, ['HELP', 'INFO'], true)) {
 
 // --- START / UNSTOP: Twilio resubscribes them; continue as a normal conversation ---
 if (in_array($upper, ['START', 'UNSTOP'], true)) {
-    setStatus($db, $from, $to, 'confirmed');
+        setStatus($db, $from, $to, 'confirmed');
     $status = 'confirmed';
 }
 
@@ -752,7 +752,7 @@ if (!$justPicked && looksLikeStreetAddress($body)) {
     if (!$listing) {
         $msg = sendBuyerSms($db, $from, $to, $askAddressNotFound);
         logLead($db, 0, $from, 'out', $msg);
-        twimlOk();
+    twimlOk();
     }
     $justPicked = true;
     $listingId = (int) $listing['id'];
@@ -843,11 +843,42 @@ if ($smsListing) {
     }
 }
 
-// Agent contact is a buy signal — never refuse. Answer from listing data when present.
-if (preg_match('/\b(agent|realtor|broker|listing\s*agent|contact|phone|call\s+me|tour)\b/i', $body)) {
+// Last bot reply for this buyer+listing (detect tour-offer follow-ups).
+$lastOutMsg = '';
+$stmt = $db->prepare(
+    "SELECT message FROM sms_leads
+     WHERE buyer_phone = ? AND listing_id = ? AND direction = 'out'
+     ORDER BY id DESC LIMIT 1"
+);
+$stmt->execute([$from, $listingId]);
+$lastOutMsg = (string) ($stmt->fetchColumn() ?: '');
+$offeredTour = (bool) preg_match('/book a tour|have them call you|listing agent will contact you directly/i', $lastOutMsg);
+$isYes = (bool) preg_match('/^(yes|yeah|yep|yup|sure|ok|okay|please|y)[.!]*$/i', trim($body));
+$asksTour = (bool) preg_match('/\b(tour|schedule|showing|book a (tour|showing)|visit|see the (home|house)|call (me|them))\b/i', $body);
+$asksAgent = (bool) preg_match('/\b(agent|realtor|broker|listing\s*agent|agent\s*contact|contact(\s+info|\s+information)?|phone)\b/i', $body);
+
+// Buyer said YES / tour after we offered a callback — confirm once (no loop).
+if ($offeredTour && ($isYes || $asksTour)) {
+    $who = ($agentName !== '' && strtolower($agentName) !== 'the listing agent') ? $agentName : 'the listing agent';
+    if ($agentPhone !== '') {
+        $answer = SMS_BRAND . ": Got it — I'll ask $who ($agentPhone) to call you to book a tour.";
+    } else {
+        $answer = SMS_BRAND . ": Got it — the listing agent will call you to book a tour.";
+    }
+    $needsInfo = true;
+    flagLeadCannotAnswer($db, $inboundLeadId, $listingId);
+    $answer = sendBuyerSms($db, $from, $to, $answer);
+    logLead($db, $listingId, $from, 'out', $answer, $needsInfo);
+    // Fall through to optional AGENT_ALERTS below.
+} elseif ($asksAgent || $asksTour) {
+    // Agent contact / tour ask — never refuse. Give contact once; don't re-ask the same offer.
     if ($agentPhone !== '') {
         $who = ($agentName !== '' && strtolower($agentName) !== 'the listing agent') ? $agentName : 'the listing agent';
-        $answer = SMS_BRAND . ": The listing agent is $who, $agentPhone. Want me to have them call you to book a tour?";
+        if ($offeredTour) {
+            $answer = SMS_BRAND . ": The listing agent is $who, $agentPhone. Reply YES and I'll have them call you.";
+        } else {
+            $answer = SMS_BRAND . ": The listing agent is $who, $agentPhone. Want me to have them call you to book a tour?";
+        }
         $needsInfo = false;
     } else {
         $answer = SMS_BRAND . ": The listing agent will contact you directly about this home.";
@@ -914,7 +945,7 @@ logLead($db, $listingId, $from, 'out', $answer, $needsInfo);
 // --- Agent alert: first question from this buyer for this listing ---
 if (AGENT_ALERTS && $agentPhone !== '') {
     $stmt = $db->prepare("SELECT COUNT(*) FROM sms_leads WHERE listing_id = ? AND buyer_phone = ? AND direction = 'out'");
-    $stmt->execute([$listingId, $from]);
+$stmt->execute([$listingId, $from]);
     if ((int) $stmt->fetchColumn() <= 2) {
         sendSms($agentPhone, $to, SMS_BRAND . " lead for {$listing['address']}: $from asked \"$body\"");
     }
