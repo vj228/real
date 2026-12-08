@@ -672,7 +672,35 @@ if (!$listing) {
 
 // --- They just named the house: confirm it ---
 if ($justPicked) {
-    $msg = SMS_BRAND . ": Got it — " . listingSummary($listing) . ". What would you like to know about this home? Reply STOP to opt out.";
+    // Attach address inbound + prior "Which home?" ask so lead.php shows the full pickup.
+    if ($inboundLeadId > 0) {
+        $db->prepare('UPDATE sms_leads SET listing_id = ? WHERE id = ? AND listing_id = 0')
+            ->execute([$listingId, $inboundLeadId]);
+    }
+    $stmt = $db->prepare(
+        "SELECT id FROM sms_leads
+         WHERE buyer_phone = ? AND listing_id = 0 AND direction = 'out'
+           AND message LIKE ?
+         ORDER BY id DESC LIMIT 1"
+    );
+    $stmt->execute([$from, SMS_BRAND . ': Which home%']);
+    $askOutId = (int) $stmt->fetchColumn();
+    if ($askOutId > 0) {
+        $stmt = $db->prepare(
+            "SELECT id FROM sms_leads
+             WHERE buyer_phone = ? AND listing_id = 0 AND direction = 'in' AND id < ?
+             ORDER BY id DESC LIMIT 1"
+        );
+        $stmt->execute([$from, $askOutId]);
+        $askInId = (int) $stmt->fetchColumn();
+        $ids = array_values(array_filter([$askOutId, $askInId]));
+        if ($ids) {
+            $db->prepare('UPDATE sms_leads SET listing_id = ? WHERE listing_id = 0 AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')')
+                ->execute(array_merge([$listingId], $ids));
+        }
+    }
+
+    $msg = SMS_BRAND . ": Got it — " . listingSummary($listing) . ". What would you like to know about this home?";
     $msg = sendBuyerSms($db, $from, $to, $msg);
     logLead($db, $listingId, $from, 'out', $msg);
     twimlOk();
