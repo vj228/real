@@ -137,16 +137,23 @@ function sendSms($toNumber, $fromNumber, $text) {
         $GLOBALS['yhTestReplies'][] = smsSafe($text);
         return '';
     }
+    // Prefer the number the buyer texted (toll-free). Messaging Service alone can
+    // sticky-send from the old 10DLC and hit carrier filter 30007.
+    $fields = [
+        'To'   => $toNumber,
+        'Body' => smsSafe($text),
+    ];
+    if ($fromNumber !== '') {
+        $fields['From'] = $fromNumber;
+    } else {
+        $fields['MessagingServiceSid'] = MESSAGING_SERVICE_SID;
+    }
     $ch = curl_init('https://api.twilio.com/2010-04-01/Accounts/' . TWILIO_SID . '/Messages.json');
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_USERPWD => TWILIO_SID . ':' . TWILIO_TOKEN,
-        CURLOPT_POSTFIELDS => http_build_query([
-            'MessagingServiceSid' => MESSAGING_SERVICE_SID,
-            'To'   => $toNumber,
-            'Body' => smsSafe($text),
-        ]),
+        CURLOPT_POSTFIELDS => http_build_query($fields),
     ]);
     return curl_exec($ch);
 }
