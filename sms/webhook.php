@@ -80,8 +80,10 @@ $to    = $_POST['To']   ?? '';   // your Twilio number
 $body  = trim($_POST['Body'] ?? '');
 $upper = strtoupper($body);
 
-// Texting agents who never opted in can get the A2P campaign suspended — keep off unless agents consent.
-const AGENT_ALERTS = false;
+// Master switch for agent lead alerts (SMS + email together). OFF by default.
+// When false: leads still save and the bot still answers; agents get nothing.
+// Flip to true when the listing agent has consented to receive lead alerts.
+const LEAD_ALERTS_ENABLED = false;
 
 // Get or create subscriber row (consent tracking)
 $stmt = $db->prepare("SELECT * FROM sms_subscribers WHERE buyer_phone = ? AND twilio_number = ? LIMIT 1");
@@ -135,16 +137,16 @@ function smsSafe($text) {
     return trim(preg_replace('/\s{2,}/', ' ', $text));
 }
 
-function sendSms($toNumber, $fromNumber, $text) {
+function sendSms($toNumber, $fromNumber, $text, bool $applySafe = true) {
     if (defined('YH_SMS_TEST')) {
-        $GLOBALS['yhTestReplies'][] = smsSafe($text);
+        $GLOBALS['yhTestReplies'][] = $applySafe ? smsSafe($text) : $text;
         return '';
     }
     // Prefer the number the buyer texted (toll-free). Messaging Service alone can
     // sticky-send from the old 10DLC and hit carrier filter 30007.
     $fields = [
         'To'   => $toNumber,
-        'Body' => smsSafe($text),
+        'Body' => $applySafe ? smsSafe($text) : $text,
     ];
     if ($fromNumber !== '') {
         $fields['From'] = $fromNumber;
@@ -158,7 +160,150 @@ function sendSms($toNumber, $fromNumber, $text) {
         CURLOPT_USERPWD => TWILIO_SID . ':' . TWILIO_TOKEN,
         CURLOPT_POSTFIELDS => http_build_query($fields),
     ]);
-    return curl_exec($ch);
+    return (string) curl_exec($ch);
+}
+
+/** Format +16266740482 → (626) 674-0482 for agent alerts. */
+function formatBuyerPhone(string $phone): string
+{
+    if (preg_match('/^\+1(\d{10})$/', $phone, $m)) {
+        return '(' . substr($m[1], 0, 3) . ') ' . substr($m[1], 3, 3) . '-' . substr($m[1], 6);
+    }
+    return $phone;
+}
+
+/** True when this inbound is the buyer's first real question on this listing (not address / hi / yes). */
+function isFirstListingQuestion(PDO $db, int $listingId, string $buyerPhone, int $inboundLeadId, string $body): bool
+{
+    if ($listingId <= 0 || $body === '') {
+        return false;
+    }
+    // Address-only pickups are not "questions".
+    if (looksLikeStreetAddress($body) && !str_contains($body, '?')
+        && !preg_match('/\b(hoa|tax|school|agent|tour|open house|price|bed|bath)\b/i', $body)) {
+        return false;
+    }
+    if (preg_match('/^(hi|hii+|hello|hey|yo|sup|yes|yeah|yep|yup|sure|ok|okay|y|thanks|thank you)[.!]*$/i', trim($body))) {
+        return false;
+    }
+    $stmt = $db->prepare(
+        "SELECT message FROM sms_leads
+         WHERE listing_id = ? AND buyer_phone = ? AND direction = 'in' AND id < ?
+         ORDER BY id ASC"
+    );
+    $stmt->execute([$listingId, $buyerPhone, $inboundLeadId]);
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $msg) {
+        $msg = trim((string) $msg);
+        if ($msg === '') {
+            continue;
+        }
+        if (preg_match('/^(hi|hii+|hello|hey|yo|sup|yes|yeah|yep|yup|sure|ok|okay|y|thanks|thank you)[.!]*$/i', $msg)) {
+            continue;
+        }
+        if (looksLikeStreetAddress($msg) && !str_contains($msg, '?')
+            && !preg_match('/\b(hoa|tax|school|agent|tour|open house|price|bed|bath)\b/i', $msg)) {
+            continue;
+        }
+        // A prior real question already exists for this listing.
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Once per new lead (first question): SMS + email to listing agent.
+ * Skips when LEAD_ALERTS_ENABLED is false, or YH_SMS_TEST (demo / test.php / ask.php).
+ * Failures are logged only — never break the buyer reply.
+ */
+function maybeSendLeadAlerts(
+    PDO $db,
+    int $listingId,
+    array $listing,
+    ?array $smsListing,
+    string $buyerPhone,
+    string $question,
+    int $inboundLeadId,
+    string $agentPhone,
+    string $agentName
+): void {
+    if (!LEAD_ALERTS_ENABLED) {
+        return;
+    }
+    // Demo /sms/test.php, /demo.php, and /ask.php all define YH_SMS_TEST.
+    if (defined('YH_SMS_TEST')) {
+        return;
+    }
+    if ($listingId <= 0 || $buyerPhone === '' || $question === '') {
+        return;
+    }
+    if (!isFirstListingQuestion($db, $listingId, $buyerPhone, $inboundLeadId, $question)) {
+        return;
+    }
+
+    $agentEmail = trim((string) ($smsListing['agent_email'] ?? ''));
+    if ($agentEmail === '') {
+        $agentEmail = trim((string) ($listing['listing_agent_email'] ?? ''));
+    }
+    if ($agentPhone === '' && $agentEmail === '') {
+        return;
+    }
+
+    $buyerLabel = formatBuyerPhone($buyerPhone);
+    $address = trim((string) ($listing['address'] ?? ''));
+    $street = trim(explode(',', $address)[0]);
+    if ($street === '') {
+        $street = $address !== '' ? $address : ('listing #' . $listingId);
+    }
+    $price = '';
+    if (!empty($smsListing['price'])) {
+        $price = trim((string) $smsListing['price']);
+    } elseif ($listing['list_price'] !== null && $listing['list_price'] !== '') {
+        $price = '$' . number_format((float) $listing['list_price']);
+    }
+    $qShort = $question;
+    if (mb_strlen($qShort) > 80) {
+        $qShort = mb_substr($qShort, 0, 77) . '...';
+    }
+    $leadsUrl = 'https://yhome.ai/agent-leads.php?id=' . $listingId;
+
+    // SMS to agent (from toll-free). Keep URL intact — do not run smsSafe.
+    if ($agentPhone !== '') {
+        $smsBody = "yHome new lead: $buyerLabel asked '$qShort' about $street. Leads: yhome.ai/agent-leads.php?id=$listingId";
+        try {
+            $raw = sendSms($agentPhone, '+18882882807', $smsBody, false);
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded) && !empty($decoded['error_code'])) {
+                error_log('lead alert SMS failed: ' . $raw);
+            }
+        } catch (Throwable $e) {
+            error_log('lead alert SMS exception: ' . $e->getMessage());
+        }
+    }
+
+    // Email to agent.
+    if ($agentEmail !== '' && filter_var($agentEmail, FILTER_VALIDATE_EMAIL)) {
+        $subject = 'New lead: buyer asked about ' . $street;
+        $lines = [
+            'You have a new lead.',
+            '',
+            'Buyer: ' . $buyerLabel,
+            "Asked: '" . $question . "'",
+            'Listing: ' . ($address !== '' ? $address : $street) . ($price !== '' ? ' — ' . $price : ''),
+            'The buyer already got an instant answer.',
+            '',
+            'See all leads: ' . $leadsUrl,
+        ];
+        $headers = "From: yHome <noreply@yhome.ai>\r\n"
+            . "MIME-Version: 1.0\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\n";
+        try {
+            if (!@mail($agentEmail, $subject, implode("\n", $lines), $headers)) {
+                error_log('lead alert email failed to ' . $agentEmail);
+            }
+        } catch (Throwable $e) {
+            error_log('lead alert email exception: ' . $e->getMessage());
+        }
+    }
 }
 
 // Strip trailing STOP line (templates often include it; we only keep it on the first outbound).
@@ -830,11 +975,21 @@ $smsListing = null;
 $street = trim(explode(',', (string) ($listing['address'] ?? ''))[0]);
 if ($street !== '') {
     $stmt = $db->prepare(
-        "SELECT agent_name, agent_phone, price, beds, baths, sqft, description
+        "SELECT agent_name, agent_phone, agent_email, price, beds, baths, sqft, description
          FROM sms_listings WHERE address LIKE ? ORDER BY id DESC LIMIT 1"
     );
-    $stmt->execute(['%' . $street . '%']);
-    $smsListing = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    try {
+        $stmt->execute(['%' . $street . '%']);
+        $smsListing = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    } catch (Throwable $e) {
+        // Older DBs without agent_email — fall back.
+        $stmt = $db->prepare(
+            "SELECT agent_name, agent_phone, price, beds, baths, sqft, description
+             FROM sms_listings WHERE address LIKE ? ORDER BY id DESC LIMIT 1"
+        );
+        $stmt->execute(['%' . $street . '%']);
+        $smsListing = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
 }
 if ($smsListing) {
     $agentName = trim((string) ($smsListing['agent_name'] ?? '')) ?: $agentName;
@@ -942,13 +1097,17 @@ $answer = sendBuyerSms($db, $from, $to, $answer);
 logLead($db, $listingId, $from, 'out', $answer, $needsInfo);
 }
 
-// --- Agent alert: first question from this buyer for this listing ---
-if (AGENT_ALERTS && $agentPhone !== '') {
-    $stmt = $db->prepare("SELECT COUNT(*) FROM sms_leads WHERE listing_id = ? AND buyer_phone = ? AND direction = 'out'");
-$stmt->execute([$listingId, $from]);
-    if ((int) $stmt->fetchColumn() <= 2) {
-        sendSms($agentPhone, $to, SMS_BRAND . " lead for {$listing['address']}: $from asked \"$body\"");
-    }
-}
+// --- Lead alerts: one SMS + one email on the buyer's first question for this listing ---
+maybeSendLeadAlerts(
+    $db,
+    $listingId,
+    $listing,
+    $smsListing,
+    $from,
+    $body,
+    $inboundLeadId,
+    $agentPhone,
+    $agentName
+);
 
 twimlOk();
