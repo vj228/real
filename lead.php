@@ -721,6 +721,7 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
             <a class="site-logo" href="/">yHome.ai</a>
             <div class="site-header-actions">
                 <a href="/lead.php" class="button">All leads</a>
+                <a href="/agent-leads.php?id=<?= $id ?>" class="button">Agent page</a>
                 <a href="/house.php?id=<?= $id ?>" class="button button-nav-cta">View listing</a>
             </div>
         </header>
@@ -731,7 +732,7 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
             <?php if ($agentName !== ''): ?>
                 <br>Listed by <?= lead_h($agentName) ?><?= $broker !== '' ? ' · ' . lead_h($broker) : '' ?>
             <?php endif; ?>
-            <br>One card per buyer · questions about this home · full chat via the phone link
+            <br>Internal view · share <a href="/agent-leads.php?id=<?= $id ?>">agent-leads.php?id=<?= $id ?></a> with the listing agent
         </p>
 
         <div class="lead-stats">
