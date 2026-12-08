@@ -91,7 +91,8 @@ function lead_pair_rows(array $all): array
         }
     }
     unset($q);
-    return array_reverse($rows);
+    // Oldest first — read like a normal SMS thread.
+    return $rows;
 }
 
 $pdo = db_pdo_connect();

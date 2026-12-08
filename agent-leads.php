@@ -82,7 +82,8 @@ function al_pair_rows(array $all): array
         }
     }
     unset($q);
-    return array_reverse($rows);
+    // Oldest first — read like a normal SMS thread.
+    return $rows;
 }
 
 $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
