@@ -190,6 +190,7 @@ if ($id <= 0 && $phoneParam !== '') {
             <div class="site-header-actions">
                 <a href="/lead.php" class="button">All leads</a>
                 <?php if ($latestListingId > 0): ?>
+                    <a href="/agent-leads.php?id=<?= $latestListingId ?>" class="button">Agent page</a>
                     <a href="/lead.php?id=<?= $latestListingId ?>" class="button button-nav-cta">Listing thread</a>
                 <?php endif; ?>
             </div>
@@ -201,9 +202,17 @@ if ($id <= 0 && $phoneParam !== '') {
             <?php if ($phoneListingIds === []): ?>
                 <br>No listing picked yet
             <?php elseif (count($phoneListingIds) === 1): ?>
-                <br>Listing: <?= lead_h($latestAddress !== '' ? $latestAddress : ('#' . $latestListingId)) ?>
+                <br>Listing:
+                <a href="/agent-leads.php?id=<?= $latestListingId ?>"><?= lead_h($latestAddress !== '' ? $latestAddress : ('#' . $latestListingId)) ?></a>
             <?php else: ?>
-                <br><?= count($phoneListingIds) ?> homes · latest: <?= lead_h($latestAddress !== '' ? $latestAddress : ('#' . $latestListingId)) ?>
+                <br><?= count($phoneListingIds) ?> homes · latest:
+                <a href="/agent-leads.php?id=<?= $latestListingId ?>"><?= lead_h($latestAddress !== '' ? $latestAddress : ('#' . $latestListingId)) ?></a>
+                <?php foreach ($phoneListingIds as $plid): ?>
+                    <?php if ($plid === $latestListingId) {
+                        continue;
+                    } ?>
+                    · <a href="/agent-leads.php?id=<?= (int) $plid ?>"><?= lead_h($phoneAddressById[$plid] ?? ('#' . $plid)) ?></a>
+                <?php endforeach; ?>
             <?php endif; ?>
         </p>
 
@@ -234,7 +243,10 @@ if ($id <= 0 && $phoneParam !== '') {
                                 <?php if ($need): ?><span class="lead-badge">Needs your reply</span><br><?php endif; ?>
                                 <?php if ($lid > 0): ?>
                                     <?php $addrLabel = $phoneAddressById[$lid] ?? ('Listing #' . $lid); ?>
-                                    <p class="lead-meta"><a href="/lead.php?id=<?= $lid ?>"><?= lead_h($addrLabel) ?></a></p>
+                                    <p class="lead-meta">
+                                        <a href="/agent-leads.php?id=<?= $lid ?>"><?= lead_h($addrLabel) ?></a>
+                                        · <a href="/lead.php?id=<?= $lid ?>">internal</a>
+                                    </p>
                                 <?php else: ?>
                                     <p class="lead-meta">No listing yet</p>
                                 <?php endif; ?>
@@ -458,11 +470,14 @@ if ($id <= 0) {
                                             if ($hid <= 0) {
                                                 continue;
                                             }
+                                            $label = $haddr !== '' ? $haddr : ('Listing #' . $hid);
                                             ?>
                                             <p class="lead-addr">
-                                                <a href="/lead.php?id=<?= $hid ?>" style="color:inherit;text-decoration:none;font-weight:600;">
-                                                    <?= lead_h($haddr !== '' ? $haddr : ('Listing #' . $hid)) ?>
+                                                <a href="/agent-leads.php?id=<?= $hid ?>" style="color:inherit;text-decoration:none;font-weight:600;">
+                                                    <?= lead_h($label) ?>
                                                 </a>
+                                                <span style="color:var(--muted);font-weight:500;"> · </span>
+                                                <a href="/lead.php?id=<?= $hid ?>" style="color:var(--muted);font-weight:500;text-decoration:none;">internal</a>
                                             </p>
                                         <?php endforeach; ?>
                                     <?php endif; ?>
@@ -781,7 +796,7 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
                                 Also looking at:
                                 <?php foreach ($others as $i => $oh): ?>
                                     <?php if ($i > 0): ?>, <?php endif; ?>
-                                    <a href="/lead.php?id=<?= (int) $oh['id'] ?>"><?= lead_h((string) $oh['address']) ?></a>
+                                    <a href="/agent-leads.php?id=<?= (int) $oh['id'] ?>"><?= lead_h((string) $oh['address']) ?></a>
                                 <?php endforeach; ?>
                             </p>
                         <?php endif; ?>
