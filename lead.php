@@ -5,8 +5,9 @@ declare(strict_types=1);
 /**
  * Agent leads:
  *   /lead.php              — all buyers by phone (latest first; all addresses)
- *   /lead.php?phone=+1...  — full SMS thread for one buyer (even with no listing)
- *   /lead.php?id=2548      — Q&A for buyers on this listing, including their other homes
+ *   /lead.php?phone=+1...  — full SMS thread for one buyer (all homes)
+ *   /lead.php?id=2548      — one card per buyer on this listing (this home’s Q&A;
+ *                            other homes shown as “Also looking at”)
  */
 
 require_once __DIR__ . '/pdo_connect.php';
@@ -484,7 +485,7 @@ if ($id <= 0) {
     exit;
 }
 
-// ---------- Detail: listing + other homes those buyers also asked about ----------
+// ---------- Detail: one card per buyer on this listing ----------
 $stmt = $pdo->prepare(
     'SELECT id, address, listing_agent_name, listing_broker_name
      FROM zillow_sale_listings WHERE id = ? LIMIT 1'
@@ -497,82 +498,109 @@ if ($listing === null) {
     exit;
 }
 
-// Buyers who texted about this home — then pull their full multi-address threads.
-$phoneStmt = $pdo->prepare(
-    "SELECT DISTINCT buyer_phone
+// Messages about THIS home (what the agent needs on this page).
+$stmt = $pdo->prepare(
+    "SELECT id, listing_id, buyer_phone, direction, message, cannot_answer, created_at
      FROM sms_leads
-     WHERE listing_id = ? AND buyer_phone IS NOT NULL AND buyer_phone != ''"
+     WHERE listing_id = ?
+     ORDER BY id ASC
+     LIMIT 2000"
 );
-$phoneStmt->execute([$id]);
-$buyerPhones = array_values(array_filter(array_map(
-    static fn($r) => trim((string) ($r['buyer_phone'] ?? '')),
-    $phoneStmt->fetchAll(PDO::FETCH_ASSOC) ?: []
-)));
+$stmt->execute([$id]);
+$thisListingRows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+$paired = lead_pair_rows($thisListingRows);
 
-$all = [];
-if ($buyerPhones !== []) {
-    $placeholders = implode(',', array_fill(0, count($buyerPhones), '?'));
-    $stmt = $pdo->prepare(
-        "SELECT id, listing_id, buyer_phone, direction, message, cannot_answer, created_at
-         FROM sms_leads
-         WHERE buyer_phone IN ($placeholders)
-         ORDER BY id ASC
-         LIMIT 5000"
-    );
-    $stmt->execute($buyerPhones);
-    $all = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
-} else {
-    // Fallback: listing-only rows (no phone yet).
-    $stmt = $pdo->prepare(
-        "SELECT id, listing_id, buyer_phone, direction, message, cannot_answer, created_at
-         FROM sms_leads
-         WHERE listing_id = ?
-         ORDER BY id ASC
-         LIMIT 2000"
-    );
-    $stmt->execute([$id]);
-    $all = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
-}
-$rows = lead_pair_rows($all);
-
-$needCount = 0;
-$listingIds = [];
-foreach ($rows as $r) {
+// Group Q&A by phone (one buyer = one card).
+/** @var array<string, array{phone:string,questions:list<array<string,mixed>>,need:int,last_at:string,last_id:int}> $byPhone */
+$byPhone = [];
+foreach ($paired as $r) {
+    $phone = trim((string) ($r['buyer_phone'] ?? ''));
+    $key = $phone !== '' ? $phone : '__unknown__';
+    if (!isset($byPhone[$key])) {
+        $byPhone[$key] = [
+            'phone' => $phone,
+            'questions' => [],
+            'need' => 0,
+            'last_at' => '',
+            'last_id' => 0,
+        ];
+    }
+    $byPhone[$key]['questions'][] = $r;
     if ((int) ($r['cannot_answer'] ?? 0) === 1) {
-        $needCount++;
+        $byPhone[$key]['need']++;
     }
-    $lid = (int) ($r['listing_id'] ?? 0);
-    if ($lid > 0) {
-        $listingIds[$lid] = true;
+    $qid = (int) ($r['id'] ?? 0);
+    if ($qid >= $byPhone[$key]['last_id']) {
+        $byPhone[$key]['last_id'] = $qid;
+        $byPhone[$key]['last_at'] = (string) ($r['created_at'] ?? '');
     }
 }
-$listingIds = array_keys($listingIds);
 
+// Other homes each buyer also asked about (signal only — full thread is on ?phone=).
+$otherByPhone = [];
 $addressById = [$id => (string) ($listing['address'] ?? '')];
-if ($listingIds !== []) {
-    $ph = implode(',', array_fill(0, count($listingIds), '?'));
-    $st = $pdo->prepare("SELECT id, address FROM zillow_sale_listings WHERE id IN ($ph)");
-    $st->execute($listingIds);
-    foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $lr) {
-        $addressById[(int) $lr['id']] = (string) ($lr['address'] ?? '');
+$buyerPhones = array_values(array_filter(array_map(
+    static fn(array $b): string => (string) $b['phone'],
+    $byPhone
+)));
+if ($buyerPhones !== []) {
+    $ph = implode(',', array_fill(0, count($buyerPhones), '?'));
+    $st = $pdo->prepare(
+        "SELECT l.buyer_phone, l.listing_id, MAX(l.id) AS last_id, z.address
+         FROM sms_leads l
+         LEFT JOIN zillow_sale_listings z ON z.id = l.listing_id
+         WHERE l.buyer_phone IN ($ph) AND l.listing_id > 0 AND l.listing_id != ?
+         GROUP BY l.buyer_phone, l.listing_id, z.address
+         ORDER BY last_id DESC"
+    );
+    $st->execute([...$buyerPhones, $id]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+        $p = trim((string) ($row['buyer_phone'] ?? ''));
+        $lid = (int) ($row['listing_id'] ?? 0);
+        if ($p === '' || $lid <= 0) {
+            continue;
+        }
+        $addr = trim((string) ($row['address'] ?? ''));
+        $addressById[$lid] = $addr;
+        $otherByPhone[$p][] = [
+            'id' => $lid,
+            'address' => $addr !== '' ? $addr : ('Listing #' . $lid),
+        ];
     }
 }
 
-$otherHomes = [];
-foreach ($listingIds as $lid) {
-    if ($lid === $id) {
-        continue;
+// Sort: needs help → shopping multiple homes → most recent activity.
+$buyers = array_values($byPhone);
+usort($buyers, static function (array $a, array $b) use ($otherByPhone): int {
+    $needA = $a['need'] > 0 ? 1 : 0;
+    $needB = $b['need'] > 0 ? 1 : 0;
+    if ($needA !== $needB) {
+        return $needB <=> $needA;
     }
-    $otherHomes[] = [
-        'id' => $lid,
-        'address' => $addressById[$lid] !== '' ? $addressById[$lid] : ('Listing #' . $lid),
-    ];
+    $multiA = !empty($otherByPhone[$a['phone'] ?? '']) ? 1 : 0;
+    $multiB = !empty($otherByPhone[$b['phone'] ?? '']) ? 1 : 0;
+    if ($multiA !== $multiB) {
+        return $multiB <=> $multiA;
+    }
+    return ($b['last_id'] ?? 0) <=> ($a['last_id'] ?? 0);
+});
+
+$questionCount = count($paired);
+$needCount = 0;
+foreach ($buyers as $b) {
+    $needCount += (int) $b['need'];
+}
+$buyerCount = count($buyers);
+$multiShopperCount = 0;
+foreach ($buyers as $b) {
+    if (!empty($otherByPhone[$b['phone'] ?? ''])) {
+        $multiShopperCount++;
+    }
 }
 
 $address = (string) ($listing['address'] ?? '');
 $agentName = trim((string) ($listing['listing_agent_name'] ?? ''));
 $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
-$multiAddress = count($listingIds) > 1;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -606,40 +634,66 @@ $multiAddress = count($listingIds) > 1;
         }
         .lead-stat b { display: block; font-size: 1.4rem; letter-spacing: -0.02em; }
         .lead-stat span { color: var(--muted); font-size: 0.88rem; }
-        .lead-card {
+        .lead-empty {
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 28px 18px;
+            color: var(--muted);
+            line-height: 1.45;
+        }
+        .buyer-list { display: flex; flex-direction: column; gap: 14px; }
+        .buyer-card {
             background: #fff;
             border: 1px solid var(--border);
             border-radius: 14px;
             overflow: hidden;
         }
-        .lead-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-        .lead-table th, .lead-table td {
-            text-align: left;
-            padding: 12px 14px;
+        .buyer-card.is-need { border-color: #fdba74; }
+        .buyer-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px 16px;
+            padding: 14px 16px 10px;
             border-bottom: 1px solid #eef2f0;
-            vertical-align: top;
         }
-        .lead-table th {
-            color: var(--muted);
-            font-size: 0.78rem;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-        }
-        .lead-table tr.is-need { background: #fff8f3; }
-        .lead-table tr.is-other { background: #f7faf8; }
-        .lead-badge {
+        .buyer-phone { margin: 0; font-size: 1.05rem; font-weight: 800; letter-spacing: -0.02em; }
+        .buyer-phone a { color: var(--accent-dark); text-decoration: none; }
+        .buyer-phone a:hover { text-decoration: underline; }
+        .buyer-head-meta { color: var(--muted); font-size: 0.88rem; }
+        .buyer-badge {
             display: inline-block;
-            margin-bottom: 6px;
+            margin-left: 8px;
             padding: 2px 8px;
             border-radius: 999px;
             font-size: 0.72rem;
             font-weight: 700;
             background: #ffe8d6;
             color: #9a3412;
+            vertical-align: middle;
         }
-        .lead-empty { padding: 28px 18px; color: var(--muted); line-height: 1.45; }
+        .buyer-also {
+            margin: 0;
+            padding: 10px 16px;
+            background: #f7fbf8;
+            border-bottom: 1px solid #eef2f0;
+            color: var(--muted);
+            font-size: 0.9rem;
+            line-height: 1.4;
+        }
+        .buyer-also a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
+        .buyer-also a:hover { text-decoration: underline; }
+        .buyer-qa { list-style: none; margin: 0; padding: 0; }
+        .buyer-qa li {
+            padding: 12px 16px;
+            border-bottom: 1px solid #eef2f0;
+        }
+        .buyer-qa li:last-child { border-bottom: 0; }
+        .buyer-when { margin: 0 0 6px; color: var(--muted); font-size: 0.82rem; }
         .lead-q {
-            margin: 0 0 8px;
+            margin: 0 0 6px;
             font-weight: 700;
             white-space: pre-wrap;
             line-height: 1.4;
@@ -650,23 +704,14 @@ $multiAddress = count($listingIds) > 1;
             white-space: pre-wrap;
             line-height: 1.4;
         }
-        .lead-a strong {
-            color: var(--accent-dark);
-            font-weight: 700;
+        .lead-a strong { color: var(--accent-dark); font-weight: 700; }
+        .buyer-foot {
+            padding: 10px 16px;
+            border-top: 1px solid #eef2f0;
+            font-size: 0.88rem;
         }
-        .lead-meta { margin: 0 0 6px; color: var(--muted); font-size: 0.82rem; }
-        .lead-meta a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
-        .lead-meta a:hover { text-decoration: underline; }
-        .lead-phone a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
-        .lead-phone a:hover { text-decoration: underline; }
-        .lead-homes { margin: 8px 0 0; padding: 0; list-style: none; }
-        .lead-homes li { margin: 0 0 4px; }
-        .lead-homes a { color: var(--accent-dark); font-weight: 600; text-decoration: none; }
-        .lead-homes a:hover { text-decoration: underline; }
-        @media (max-width: 640px) {
-            .lead-table th:nth-child(1),
-            .lead-table td:nth-child(1) { display: none; }
-        }
+        .buyer-foot a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
+        .buyer-foot a:hover { text-decoration: underline; }
     </style>
 </head>
 <body>
@@ -686,81 +731,89 @@ $multiAddress = count($listingIds) > 1;
             <?php if ($agentName !== ''): ?>
                 <br>Listed by <?= lead_h($agentName) ?><?= $broker !== '' ? ' · ' . lead_h($broker) : '' ?>
             <?php endif; ?>
-            <?php if ($otherHomes !== []): ?>
-                <br>These buyers also asked about:
-                <ul class="lead-homes">
-                    <?php foreach ($otherHomes as $oh): ?>
-                        <li><a href="/lead.php?id=<?= (int) $oh['id'] ?>"><?= lead_h((string) $oh['address']) ?></a></li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php endif; ?>
+            <br>One card per buyer · questions about this home · full chat via the phone link
         </p>
 
         <div class="lead-stats">
-            <div class="lead-stat"><b><?= count($rows) ?></b><span>Buyer questions</span></div>
+            <div class="lead-stat"><b><?= $buyerCount ?></b><span>Buyers</span></div>
+            <div class="lead-stat"><b><?= $questionCount ?></b><span>Questions here</span></div>
             <div class="lead-stat"><b><?= $needCount ?></b><span>Need your help</span></div>
-            <?php if ($multiAddress): ?>
-                <div class="lead-stat"><b><?= count($listingIds) ?></b><span>Addresses</span></div>
+            <?php if ($multiShopperCount > 0): ?>
+                <div class="lead-stat"><b><?= $multiShopperCount ?></b><span>Also viewing other homes</span></div>
             <?php endif; ?>
         </div>
 
-        <div class="lead-card">
-            <?php if ($rows === []): ?>
-                <p class="lead-empty">No buyer questions yet for this home. When someone texts about this listing, their phone number and question will appear here.</p>
-            <?php else: ?>
-                <table class="lead-table">
-                    <thead>
-                        <tr>
-                            <th>Date</th>
-                            <th>Phone</th>
-                            <th>Question + reply</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($rows as $r): ?>
-                            <?php
-                            $need = (int) ($r['cannot_answer'] ?? 0) === 1;
-                            $phone = trim((string) ($r['buyer_phone'] ?? ''));
-                            $phoneLabel = lead_phone($phone);
-                            $when = (string) ($r['created_at'] ?? '');
-                            $reply = trim((string) ($r['reply'] ?? ''));
-                            $lid = (int) ($r['listing_id'] ?? 0);
-                            $rowAddr = $lid > 0 ? ($addressById[$lid] ?? ('Listing #' . $lid)) : 'No listing yet';
-                            $isOther = $lid > 0 && $lid !== $id;
-                            ?>
-                            <tr class="<?= $need ? 'is-need' : '' ?><?= $isOther ? ' is-other' : '' ?>">
-                                <td><?= lead_h($when !== '' ? date('M j, Y g:ia', strtotime($when)) : '—') ?></td>
-                                <td class="lead-phone">
-                                    <?php if ($phone !== ''): ?>
-                                        <a href="/lead.php?phone=<?= lead_h(rawurlencode($phone)) ?>"><?= lead_h($phoneLabel) ?></a>
-                                    <?php else: ?>
-                                        —
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php if ($need): ?><span class="lead-badge">Needs your reply</span><br><?php endif; ?>
-                                    <?php if ($multiAddress || $lid !== $id): ?>
-                                        <p class="lead-meta">
-                                            <?php if ($lid > 0): ?>
-                                                <a href="/lead.php?id=<?= $lid ?>"><?= lead_h($rowAddr) ?></a>
-                                            <?php else: ?>
-                                                <?= lead_h($rowAddr) ?>
-                                            <?php endif; ?>
-                                        </p>
-                                    <?php endif; ?>
+        <?php if ($buyers === []): ?>
+            <p class="lead-empty">No buyer questions yet for this home. When someone texts about this listing, they will appear here as a buyer card.</p>
+        <?php else: ?>
+            <div class="buyer-list">
+                <?php foreach ($buyers as $buyer): ?>
+                    <?php
+                    $phone = (string) ($buyer['phone'] ?? '');
+                    $phoneLabel = lead_phone($phone);
+                    $need = (int) ($buyer['need'] ?? 0) > 0;
+                    $when = (string) ($buyer['last_at'] ?? '');
+                    $others = $phone !== '' ? ($otherByPhone[$phone] ?? []) : [];
+                    $qCount = count($buyer['questions'] ?? []);
+                    $phoneHref = $phone !== '' ? '/lead.php?phone=' . rawurlencode($phone) : '';
+                    ?>
+                    <article class="buyer-card<?= $need ? ' is-need' : '' ?>">
+                        <div class="buyer-head">
+                            <p class="buyer-phone">
+                                <?php if ($phoneHref !== ''): ?>
+                                    <a href="<?= lead_h($phoneHref) ?>"><?= lead_h($phoneLabel) ?></a>
+                                <?php else: ?>
+                                    Unknown number
+                                <?php endif; ?>
+                                <?php if ($need): ?><span class="buyer-badge">Needs your reply</span><?php endif; ?>
+                            </p>
+                            <span class="buyer-head-meta">
+                                <?= $qCount ?> question<?= $qCount === 1 ? '' : 's' ?>
+                                <?php if ($when !== ''): ?>
+                                    · last <?= lead_h(date('M j, g:ia', strtotime($when))) ?>
+                                <?php endif; ?>
+                            </span>
+                        </div>
+
+                        <?php if ($others !== []): ?>
+                            <p class="buyer-also">
+                                Also looking at:
+                                <?php foreach ($others as $i => $oh): ?>
+                                    <?php if ($i > 0): ?>, <?php endif; ?>
+                                    <a href="/lead.php?id=<?= (int) $oh['id'] ?>"><?= lead_h((string) $oh['address']) ?></a>
+                                <?php endforeach; ?>
+                            </p>
+                        <?php endif; ?>
+
+                        <ul class="buyer-qa">
+                            <?php foreach ($buyer['questions'] as $r): ?>
+                                <?php
+                                $qWhen = (string) ($r['created_at'] ?? '');
+                                $reply = trim((string) ($r['reply'] ?? ''));
+                                $qNeed = (int) ($r['cannot_answer'] ?? 0) === 1;
+                                ?>
+                                <li>
+                                    <p class="buyer-when">
+                                        <?= lead_h($qWhen !== '' ? date('M j, Y g:ia', strtotime($qWhen)) : '—') ?>
+                                        <?php if ($qNeed): ?> · needs reply<?php endif; ?>
+                                    </p>
                                     <p class="lead-q"><?= lead_h((string) ($r['message'] ?? '')) ?></p>
-                                    <?php if ($reply !== ''): ?>
-                                        <p class="lead-a"><strong>Reply:</strong> <?= lead_h($reply) ?></p>
-                                    <?php else: ?>
-                                        <p class="lead-a"><strong>Reply:</strong> —</p>
-                                    <?php endif; ?>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            <?php endif; ?>
-        </div>
+                                    <p class="lead-a"><strong>Reply:</strong> <?= lead_h($reply !== '' ? $reply : '—') ?></p>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+
+                        <?php if ($phoneHref !== ''): ?>
+                            <div class="buyer-foot">
+                                <a href="<?= lead_h($phoneHref) ?>">Full SMS thread<?= $others !== [] ? ' (all homes)' : '' ?></a>
+                                ·
+                                <a href="tel:<?= lead_h(preg_replace('/[^\d+]/', '', $phone) ?: $phone) ?>">Call</a>
+                            </div>
+                        <?php endif; ?>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
     </div>
 </main>
 </body>
