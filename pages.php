@@ -23,6 +23,11 @@ $userPages = [
         'note' => 'Buyer page for one listing',
     ],
     [
+        'title' => 'All buyer leads',
+        'path' => '/lead.php',
+        'note' => 'All phones · click into a listing thread',
+    ],
+    [
         'title' => 'House leads',
         'path' => '/lead.php?id=2548',
         'note' => 'Questions + phones for one listing',
