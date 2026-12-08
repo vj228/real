@@ -83,7 +83,7 @@ $upper = strtoupper($body);
 // Master switch for agent lead alerts (SMS + email together). OFF by default.
 // When false: leads still save and the bot still answers; agents get nothing.
 // Flip to true when the listing agent has consented to receive lead alerts.
-const LEAD_ALERTS_ENABLED = true;
+const LEAD_ALERTS_ENABLED = false;
 
 // Get or create subscriber row (consent tracking)
 $stmt = $db->prepare("SELECT * FROM sms_subscribers WHERE buyer_phone = ? AND twilio_number = ? LIMIT 1");
@@ -266,9 +266,10 @@ function maybeSendLeadAlerts(
     }
     $leadsUrl = 'https://yhome.ai/agent-leads.php?id=' . $listingId;
 
-    // SMS to agent (from toll-free). Keep URL intact — do not run smsSafe.
+    // SMS to agent (from toll-free). Do not include yhome.ai — that domain alone
+    // triggers carrier filter 30007 on toll-free. Full URL stays in the email.
     if ($agentPhone !== '') {
-        $smsBody = "yHome new lead: $buyerLabel asked '$qShort' about $street. Leads: yhome.ai/agent-leads.php?id=$listingId";
+        $smsBody = "yHome new lead: $buyerLabel asked '$qShort' about $street. Agent leads id=$listingId";
         try {
             $raw = sendSms($agentPhone, '+18882882807', $smsBody, false);
             $decoded = json_decode($raw, true);
