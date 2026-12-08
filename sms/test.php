@@ -1,30 +1,39 @@
 <?php
 // yhome.ai/sms/test.php — fake SMS chat that runs the real webhook flow without Twilio.
-// Localhost only: it skips Twilio's signature check and calls Gemini.
+// HTML UI: localhost only.
+// POST send/reset: localhost + yhome.ai (so /demo.php can use the same endpoint).
 
 $host = preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? '');
-if (!in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)) {
-    http_response_code(404);
-    exit;
-}
+$isLocal = in_array($host, ['localhost', '127.0.0.1', '[::1]'], true);
+$isProd = in_array($host, ['yhome.ai', 'www.yhome.ai'], true);
+$action = (string) ($_POST['action'] ?? '');
 
 const TEST_BUYER = '+15550001234';
 const TEST_NUMBER = '+18882882807';
 
-if (($_POST['action'] ?? '') === 'reset') {
-    require_once dirname(__DIR__) . '/pdo_connect.php';
-    $db = db_pdo_connect();
-    $db->prepare("DELETE FROM sms_leads WHERE buyer_phone = ?")->execute([TEST_BUYER]);
-    $db->prepare("DELETE FROM sms_subscribers WHERE buyer_phone = ?")->execute([TEST_BUYER]);
-    header('Content-Type: application/json');
-    echo json_encode(['ok' => true]);
-    exit;
-}
-
-if (($_POST['action'] ?? '') === 'send') {
+if ($action === 'reset' || $action === 'send') {
+    if (!$isLocal && !$isProd) {
+        http_response_code(404);
+        exit;
+    }
+    if ($action === 'reset') {
+        require_once dirname(__DIR__) . '/pdo_connect.php';
+        $db = db_pdo_connect();
+        $db->prepare('DELETE FROM sms_leads WHERE buyer_phone = ?')->execute([TEST_BUYER]);
+        $db->prepare('DELETE FROM sms_subscribers WHERE buyer_phone = ?')->execute([TEST_BUYER]);
+        header('Content-Type: application/json');
+        echo json_encode(['ok' => true]);
+        exit;
+    }
+    // send
     $_POST = ['From' => TEST_BUYER, 'To' => TEST_NUMBER, 'Body' => (string) ($_POST['body'] ?? '')];
     define('YH_SMS_TEST', true);
     require __DIR__ . '/webhook.php';
+    exit;
+}
+
+if (!$isLocal) {
+    http_response_code(404);
     exit;
 }
 ?>

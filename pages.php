@@ -33,9 +33,14 @@ $userPages = [
         'note' => 'Questions + phones for one listing',
     ],
     [
+        'title' => 'Agent demo (Email 1)',
+        'path' => '/demo.php',
+        'note' => 'Live chat demo + pilot signup — Maggie / Miloann',
+    ],
+    [
         'title' => 'Agent leads (any listing)',
         'path' => '/agent-leads.php?id=2542',
-        'note' => 'Shareable agent page — live SMS leads for one home',
+        'note' => 'Shareable agent lead inbox for one home',
     ],
     [
         'title' => 'Sample leads (redirect)',
