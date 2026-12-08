@@ -206,17 +206,18 @@ if ($id <= 0 && $phoneParam !== '') {
             Full SMS thread for this buyer (all addresses)
             <?php if ($phoneListingIds === []): ?>
                 <br>No listing picked yet
-            <?php elseif (count($phoneListingIds) === 1): ?>
-                <br>Listing:
-                <a href="/agent-leads.php?id=<?= $latestListingId ?>"><?= lead_h($latestAddress !== '' ? $latestAddress : ('#' . $latestListingId)) ?></a>
             <?php else: ?>
-                <br><?= count($phoneListingIds) ?> homes · latest:
-                <a href="/agent-leads.php?id=<?= $latestListingId ?>"><?= lead_h($latestAddress !== '' ? $latestAddress : ('#' . $latestListingId)) ?></a>
-                <?php foreach ($phoneListingIds as $plid): ?>
-                    <?php if ($plid === $latestListingId) {
+                <br><?= count($phoneListingIds) === 1 ? 'Listing:' : (count($phoneListingIds) . ' homes:') ?>
+                <?php
+                // Latest first, each address on its own line.
+                $orderedIds = array_values(array_unique(array_merge([$latestListingId], $phoneListingIds)));
+                foreach ($orderedIds as $plid):
+                    if ($plid <= 0) {
                         continue;
-                    } ?>
-                    · <a href="/agent-leads.php?id=<?= (int) $plid ?>"><?= lead_h($phoneAddressById[$plid] ?? ('#' . $plid)) ?></a>
+                    }
+                    $label = $phoneAddressById[$plid] ?? ('#' . $plid);
+                    ?>
+                    <br><a href="/agent-leads.php?id=<?= (int) $plid ?>"><?= lead_h($label) ?></a>
                 <?php endforeach; ?>
             <?php endif; ?>
         </p>
