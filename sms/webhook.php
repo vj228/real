@@ -613,8 +613,8 @@ function listingSummary($l) {
 
 // First-touch copy (brand without .ai — domain string triggers carrier filter 30007).
 $askAddress = SMS_BRAND . ": Which home are you asking about? Reply with street, city, state, and ZIP (for example: 323 Santa Rosa Rd, Arcadia, CA 91007).";
-$askAddressNeedCity = SMS_BRAND . ": Please include city, state, and ZIP (for example: Arcadia, CA 91007).";
-$askAddressNotFound = SMS_BRAND . ": I couldn't find that address. Please check street, city, state, and ZIP (for example: 323 Santa Rosa Rd, Arcadia, CA 91007).";
+$askAddressNeedCity = SMS_BRAND . ": Please re-enter the address with city, state, and ZIP (for example: 323 Santa Rosa Rd, Arcadia, CA 91007).";
+$askAddressNotFound = SMS_BRAND . ": I couldn't find that address. Please re-enter it with street, city, state, and ZIP (for example: 323 Santa Rosa Rd, Arcadia, CA 91007).";
 
 // Which house: one named in this message, else the last one this buyer asked about.
 $listing = findListingInText($db, $body);
