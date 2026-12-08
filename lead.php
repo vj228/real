@@ -48,15 +48,88 @@ if ($listing === null) {
     exit;
 }
 
+// Pull both directions so each buyer question can show the bot reply that followed it.
 $stmt = $pdo->prepare(
-    "SELECT id, buyer_phone, message, cannot_answer, created_at
+    "SELECT id, buyer_phone, direction, message, cannot_answer, created_at
      FROM sms_leads
-     WHERE listing_id = ? AND direction = 'in'
-     ORDER BY id DESC
-     LIMIT 500"
+     WHERE listing_id = ?
+     ORDER BY id ASC
+     LIMIT 2000"
 );
 $stmt->execute([$id]);
-$rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+$all = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+/** @var list<array{id:int,buyer_phone:string,message:string,cannot_answer:int,created_at:string,reply:?string}> $rows */
+$rows = [];
+$pendingOutByPhone = [];
+foreach ($all as $row) {
+    $dir = (string) ($row['direction'] ?? '');
+    $phone = trim((string) ($row['buyer_phone'] ?? ''));
+    if ($dir === 'out') {
+        if ($phone === '') {
+            continue;
+        }
+        if (!isset($pendingOutByPhone[$phone])) {
+            $pendingOutByPhone[$phone] = [];
+        }
+        $pendingOutByPhone[$phone][] = (string) ($row['message'] ?? '');
+        continue;
+    }
+    if ($dir !== 'in') {
+        continue;
+    }
+
+    // Match this question to the next unused outbound to the same phone.
+    $reply = null;
+    if ($phone !== '' && !empty($pendingOutByPhone[$phone])) {
+        // Outbounds are collected in order; after an inbound, the next out is usually the reply.
+        // Rebuild pairing in a second pass below.
+    }
+    $rows[] = [
+        'id' => (int) ($row['id'] ?? 0),
+        'buyer_phone' => $phone,
+        'message' => (string) ($row['message'] ?? ''),
+        'cannot_answer' => (int) ($row['cannot_answer'] ?? 0),
+        'created_at' => (string) ($row['created_at'] ?? ''),
+        'reply' => null,
+    ];
+}
+
+// Second pass: for each inbound, attach the first outbound with a higher id from same phone.
+$outs = [];
+foreach ($all as $row) {
+    if (($row['direction'] ?? '') !== 'out') {
+        continue;
+    }
+    $phone = trim((string) ($row['buyer_phone'] ?? ''));
+    if ($phone === '') {
+        continue;
+    }
+    $outs[$phone][] = $row;
+}
+foreach ($rows as &$q) {
+    $phone = $q['buyer_phone'];
+    $qid = $q['id'];
+    if ($phone === '' || empty($outs[$phone])) {
+        continue;
+    }
+    foreach ($outs[$phone] as $i => $out) {
+        if ((int) ($out['id'] ?? 0) > $qid) {
+            $q['reply'] = (string) ($out['message'] ?? '');
+            // Also prefer cannot_answer from the outbound row when set.
+            if ((int) ($out['cannot_answer'] ?? 0) === 1) {
+                $q['cannot_answer'] = 1;
+            }
+            unset($outs[$phone][$i]);
+            $outs[$phone] = array_values($outs[$phone]);
+            break;
+        }
+    }
+}
+unset($q);
+
+// Newest first for agents.
+$rows = array_reverse($rows);
 
 $needCount = 0;
 foreach ($rows as $r) {
@@ -83,7 +156,7 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
             padding-bottom: 64px;
             background: linear-gradient(180deg, #fff 0%, #f7fbf8 100%);
         }
-        .lead-page .container { padding-top: 24px; max-width: 900px; }
+        .lead-page .container { padding-top: 24px; max-width: 960px; }
         .lead-page h1 {
             margin: 8px 0 8px;
             font-size: clamp(1.45rem, 3vw, 1.9rem);
@@ -123,7 +196,7 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
         .lead-table tr.is-need { background: #fff8f3; }
         .lead-badge {
             display: inline-block;
-            margin-bottom: 4px;
+            margin-bottom: 6px;
             padding: 2px 8px;
             border-radius: 999px;
             font-size: 0.72rem;
@@ -132,9 +205,28 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
             color: #9a3412;
         }
         .lead-empty { padding: 28px 18px; color: var(--muted); line-height: 1.45; }
-        .lead-msg { white-space: pre-wrap; line-height: 1.4; }
+        .lead-q {
+            margin: 0 0 8px;
+            font-weight: 700;
+            white-space: pre-wrap;
+            line-height: 1.4;
+        }
+        .lead-a {
+            margin: 0;
+            color: var(--muted);
+            white-space: pre-wrap;
+            line-height: 1.4;
+        }
+        .lead-a strong {
+            color: var(--accent-dark);
+            font-weight: 700;
+        }
         .lead-phone a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
         .lead-phone a:hover { text-decoration: underline; }
+        @media (max-width: 640px) {
+            .lead-table th:nth-child(1),
+            .lead-table td:nth-child(1) { display: none; }
+        }
     </style>
 </head>
 <body>
@@ -169,7 +261,7 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
                         <tr>
                             <th>Date</th>
                             <th>Phone</th>
-                            <th>Question</th>
+                            <th>Question + reply</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -179,6 +271,7 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
                             $phone = trim((string) ($r['buyer_phone'] ?? ''));
                             $phoneLabel = lead_phone($phone);
                             $when = (string) ($r['created_at'] ?? '');
+                            $reply = trim((string) ($r['reply'] ?? ''));
                             ?>
                             <tr class="<?= $need ? 'is-need' : '' ?>">
                                 <td><?= lead_h($when !== '' ? date('M j, Y g:ia', strtotime($when)) : '—') ?></td>
@@ -191,7 +284,12 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
                                 </td>
                                 <td>
                                     <?php if ($need): ?><span class="lead-badge">Needs your reply</span><br><?php endif; ?>
-                                    <div class="lead-msg"><?= lead_h((string) ($r['message'] ?? '')) ?></div>
+                                    <p class="lead-q"><?= lead_h((string) ($r['message'] ?? '')) ?></p>
+                                    <?php if ($reply !== ''): ?>
+                                        <p class="lead-a"><strong>Reply:</strong> <?= lead_h($reply) ?></p>
+                                    <?php else: ?>
+                                        <p class="lead-a"><strong>Reply:</strong> —</p>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
