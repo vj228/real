@@ -255,7 +255,7 @@ $alertQuestion = '';
 foreach ($paired as $r) {
     $msg = trim((string) ($r['message'] ?? ''));
     $ph = trim((string) ($r['buyer_phone'] ?? ''));
-    if ($msg === '' || $ph === '') {
+    if ($msg === '' || $ph === '' || al_is_test_buyer($ph)) {
         continue;
     }
     // Prefer a real question over a bare address paste.
