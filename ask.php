@@ -178,7 +178,7 @@ function showChat() {
   chat.innerHTML = '';
   add(hintAddress
     ? 'Say hi, then ask anything about this home.'
-    : 'Say hi, then reply with the street address of the home.', 'note');
+    : 'Say hi, then reply with the street and city (for example: 323 Santa Rosa Rd, Arcadia).', 'note');
   input.focus();
 }
 
