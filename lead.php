@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 /**
  * Agent leads:
- *   /lead.php              — all buyers by phone (latest first)
+ *   /lead.php              — all buyers by phone (latest first; all addresses)
  *   /lead.php?phone=+1...  — full SMS thread for one buyer (even with no listing)
- *   /lead.php?id=2548      — Q&A for one listing
+ *   /lead.php?id=2548      — Q&A for buyers on this listing, including their other homes
  */
 
 require_once __DIR__ . '/pdo_connect.php';
@@ -129,17 +129,27 @@ if ($id <= 0 && $phoneParam !== '') {
     $phoneLabel = lead_phone($phoneParam);
     $latestListingId = 0;
     $latestAddress = '';
+    $phoneListingIds = [];
     foreach (array_reverse($all) as $row) {
         $lid = (int) ($row['listing_id'] ?? 0);
-        if ($lid > 0) {
-            $latestListingId = $lid;
-            break;
+        if ($lid <= 0) {
+            continue;
         }
+        if ($latestListingId === 0) {
+            $latestListingId = $lid;
+        }
+        $phoneListingIds[$lid] = true;
     }
-    if ($latestListingId > 0) {
-        $st = $pdo->prepare('SELECT address FROM zillow_sale_listings WHERE id = ? LIMIT 1');
-        $st->execute([$latestListingId]);
-        $latestAddress = (string) ($st->fetchColumn() ?: '');
+    $phoneListingIds = array_keys($phoneListingIds);
+    $phoneAddressById = [];
+    if ($phoneListingIds !== []) {
+        $ph = implode(',', array_fill(0, count($phoneListingIds), '?'));
+        $st = $pdo->prepare("SELECT id, address FROM zillow_sale_listings WHERE id IN ($ph)");
+        $st->execute($phoneListingIds);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $lr) {
+            $phoneAddressById[(int) $lr['id']] = (string) ($lr['address'] ?? '');
+        }
+        $latestAddress = $phoneAddressById[$latestListingId] ?? '';
     }
     ?>
 <!DOCTYPE html>
@@ -186,11 +196,13 @@ if ($id <= 0 && $phoneParam !== '') {
 
         <h1><?= lead_h($phoneLabel) ?></h1>
         <p class="lead-sub">
-            Full SMS thread for this buyer
-            <?php if ($latestAddress !== ''): ?>
-                <br>Latest listing: <?= lead_h($latestAddress) ?>
-            <?php else: ?>
+            Full SMS thread for this buyer (all addresses)
+            <?php if ($phoneListingIds === []): ?>
                 <br>No listing picked yet
+            <?php elseif (count($phoneListingIds) === 1): ?>
+                <br>Listing: <?= lead_h($latestAddress !== '' ? $latestAddress : ('#' . $latestListingId)) ?>
+            <?php else: ?>
+                <br><?= count($phoneListingIds) ?> homes · latest: <?= lead_h($latestAddress !== '' ? $latestAddress : ('#' . $latestListingId)) ?>
             <?php endif; ?>
         </p>
 
@@ -220,7 +232,8 @@ if ($id <= 0 && $phoneParam !== '') {
                             <td>
                                 <?php if ($need): ?><span class="lead-badge">Needs your reply</span><br><?php endif; ?>
                                 <?php if ($lid > 0): ?>
-                                    <p class="lead-meta">Listing #<?= $lid ?> · <a href="/lead.php?id=<?= $lid ?>">open</a></p>
+                                    <?php $addrLabel = $phoneAddressById[$lid] ?? ('Listing #' . $lid); ?>
+                                    <p class="lead-meta"><a href="/lead.php?id=<?= $lid ?>"><?= lead_h($addrLabel) ?></a></p>
                                 <?php else: ?>
                                     <p class="lead-meta">No listing yet</p>
                                 <?php endif; ?>
@@ -256,13 +269,14 @@ if ($id <= 0) {
     )->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
     $indexRows = [];
-    $listingStmt = $pdo->prepare(
-        "SELECT l.listing_id, z.address
+    $listingsStmt = $pdo->prepare(
+        "SELECT l.listing_id, MAX(l.id) AS last_id, z.address
          FROM sms_leads l
          LEFT JOIN zillow_sale_listings z ON z.id = l.listing_id
          WHERE l.buyer_phone = ? AND l.listing_id > 0
-         ORDER BY l.id DESC
-         LIMIT 1"
+         GROUP BY l.listing_id, z.address
+         ORDER BY last_id DESC
+         LIMIT 20"
     );
     $lastInStmt = $pdo->prepare(
         "SELECT message FROM sms_leads
@@ -275,8 +289,9 @@ if ($id <= 0) {
         if ($phone === '') {
             continue;
         }
-        $listingStmt->execute([$phone]);
-        $latest = $listingStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        $listingsStmt->execute([$phone]);
+        $homes = $listingsStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $latest = $homes[0] ?? null;
         $lastInStmt->execute([$phone]);
         $lastMsg = (string) ($lastInStmt->fetchColumn() ?: '');
 
@@ -287,6 +302,7 @@ if ($id <= 0) {
             'need_count' => (int) ($pr['need_count'] ?? 0),
             'listing_id' => (int) ($latest['listing_id'] ?? 0),
             'address' => (string) ($latest['address'] ?? ''),
+            'homes' => $homes,
             'last_message' => $lastMsg,
         ];
     }
@@ -392,7 +408,7 @@ if ($id <= 0) {
         </header>
 
         <h1>All buyer leads</h1>
-        <p class="lead-sub">Grouped by phone number · newest activity first. Click a phone to open the listing thread (or the full phone thread if no listing yet).</p>
+        <p class="lead-sub">Grouped by phone number · newest activity first. Click a phone to open that buyer’s thread (all addresses). Listing links open that home’s lead page.</p>
 
         <div class="lead-stats">
             <div class="lead-stat"><b><?= $totalPhones ?></b><span>Buyers</span></div>
@@ -420,10 +436,9 @@ if ($id <= 0) {
                             $listingId = (int) $r['listing_id'];
                             $when = (string) $r['last_at'];
                             $need = (int) $r['need_count'] > 0;
-                            // Prefer listing detail when we have one; otherwise full phone thread.
-                            $href = $listingId > 0
-                                ? '/lead.php?id=' . $listingId
-                                : '/lead.php?phone=' . rawurlencode($phone);
+                            $homes = is_array($r['homes'] ?? null) ? $r['homes'] : [];
+                            // Phone thread always — it handles every address this buyer asked about.
+                            $href = '/lead.php?phone=' . rawurlencode($phone);
                             ?>
                             <tr class="<?= $need ? 'is-need' : '' ?>">
                                 <td><?= lead_h($when !== '' ? date('M j, Y g:ia', strtotime($when)) : '—') ?></td>
@@ -432,14 +447,23 @@ if ($id <= 0) {
                                     <?php if ($need): ?><span class="lead-badge">Needs help</span><?php endif; ?>
                                 </td>
                                 <td>
-                                    <?php if ($listingId > 0): ?>
-                                        <p class="lead-addr">
-                                            <a href="/lead.php?id=<?= $listingId ?>" style="color:inherit;text-decoration:none;font-weight:600;">
-                                                <?= lead_h($r['address'] !== '' ? $r['address'] : ('Listing #' . $listingId)) ?>
-                                            </a>
-                                        </p>
-                                    <?php else: ?>
+                                    <?php if ($homes === []): ?>
                                         <p class="lead-addr">No listing picked yet</p>
+                                    <?php else: ?>
+                                        <?php foreach ($homes as $home): ?>
+                                            <?php
+                                            $hid = (int) ($home['listing_id'] ?? 0);
+                                            $haddr = trim((string) ($home['address'] ?? ''));
+                                            if ($hid <= 0) {
+                                                continue;
+                                            }
+                                            ?>
+                                            <p class="lead-addr">
+                                                <a href="/lead.php?id=<?= $hid ?>" style="color:inherit;text-decoration:none;font-weight:600;">
+                                                    <?= lead_h($haddr !== '' ? $haddr : ('Listing #' . $hid)) ?>
+                                                </a>
+                                            </p>
+                                        <?php endforeach; ?>
                                     <?php endif; ?>
                                     <?php if (trim((string) $r['last_message']) !== ''): ?>
                                         <p class="lead-snip"><?= lead_h((string) $r['last_message']) ?></p>
@@ -460,7 +484,7 @@ if ($id <= 0) {
     exit;
 }
 
-// ---------- Detail: one listing ----------
+// ---------- Detail: listing + other homes those buyers also asked about ----------
 $stmt = $pdo->prepare(
     'SELECT id, address, listing_agent_name, listing_broker_name
      FROM zillow_sale_listings WHERE id = ? LIMIT 1'
@@ -473,27 +497,82 @@ if ($listing === null) {
     exit;
 }
 
-$stmt = $pdo->prepare(
-    "SELECT id, listing_id, buyer_phone, direction, message, cannot_answer, created_at
+// Buyers who texted about this home — then pull their full multi-address threads.
+$phoneStmt = $pdo->prepare(
+    "SELECT DISTINCT buyer_phone
      FROM sms_leads
-     WHERE listing_id = ?
-     ORDER BY id ASC
-     LIMIT 2000"
+     WHERE listing_id = ? AND buyer_phone IS NOT NULL AND buyer_phone != ''"
 );
-$stmt->execute([$id]);
-$all = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+$phoneStmt->execute([$id]);
+$buyerPhones = array_values(array_filter(array_map(
+    static fn($r) => trim((string) ($r['buyer_phone'] ?? '')),
+    $phoneStmt->fetchAll(PDO::FETCH_ASSOC) ?: []
+)));
+
+$all = [];
+if ($buyerPhones !== []) {
+    $placeholders = implode(',', array_fill(0, count($buyerPhones), '?'));
+    $stmt = $pdo->prepare(
+        "SELECT id, listing_id, buyer_phone, direction, message, cannot_answer, created_at
+         FROM sms_leads
+         WHERE buyer_phone IN ($placeholders)
+         ORDER BY id ASC
+         LIMIT 5000"
+    );
+    $stmt->execute($buyerPhones);
+    $all = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+} else {
+    // Fallback: listing-only rows (no phone yet).
+    $stmt = $pdo->prepare(
+        "SELECT id, listing_id, buyer_phone, direction, message, cannot_answer, created_at
+         FROM sms_leads
+         WHERE listing_id = ?
+         ORDER BY id ASC
+         LIMIT 2000"
+    );
+    $stmt->execute([$id]);
+    $all = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+}
 $rows = lead_pair_rows($all);
 
 $needCount = 0;
+$listingIds = [];
 foreach ($rows as $r) {
     if ((int) ($r['cannot_answer'] ?? 0) === 1) {
         $needCount++;
     }
+    $lid = (int) ($r['listing_id'] ?? 0);
+    if ($lid > 0) {
+        $listingIds[$lid] = true;
+    }
+}
+$listingIds = array_keys($listingIds);
+
+$addressById = [$id => (string) ($listing['address'] ?? '')];
+if ($listingIds !== []) {
+    $ph = implode(',', array_fill(0, count($listingIds), '?'));
+    $st = $pdo->prepare("SELECT id, address FROM zillow_sale_listings WHERE id IN ($ph)");
+    $st->execute($listingIds);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $lr) {
+        $addressById[(int) $lr['id']] = (string) ($lr['address'] ?? '');
+    }
+}
+
+$otherHomes = [];
+foreach ($listingIds as $lid) {
+    if ($lid === $id) {
+        continue;
+    }
+    $otherHomes[] = [
+        'id' => $lid,
+        'address' => $addressById[$lid] !== '' ? $addressById[$lid] : ('Listing #' . $lid),
+    ];
 }
 
 $address = (string) ($listing['address'] ?? '');
 $agentName = trim((string) ($listing['listing_agent_name'] ?? ''));
 $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
+$multiAddress = count($listingIds) > 1;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -547,6 +626,7 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
             letter-spacing: 0.04em;
         }
         .lead-table tr.is-need { background: #fff8f3; }
+        .lead-table tr.is-other { background: #f7faf8; }
         .lead-badge {
             display: inline-block;
             margin-bottom: 6px;
@@ -574,8 +654,15 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
             color: var(--accent-dark);
             font-weight: 700;
         }
+        .lead-meta { margin: 0 0 6px; color: var(--muted); font-size: 0.82rem; }
+        .lead-meta a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
+        .lead-meta a:hover { text-decoration: underline; }
         .lead-phone a { color: var(--accent-dark); font-weight: 700; text-decoration: none; }
         .lead-phone a:hover { text-decoration: underline; }
+        .lead-homes { margin: 8px 0 0; padding: 0; list-style: none; }
+        .lead-homes li { margin: 0 0 4px; }
+        .lead-homes a { color: var(--accent-dark); font-weight: 600; text-decoration: none; }
+        .lead-homes a:hover { text-decoration: underline; }
         @media (max-width: 640px) {
             .lead-table th:nth-child(1),
             .lead-table td:nth-child(1) { display: none; }
@@ -599,11 +686,22 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
             <?php if ($agentName !== ''): ?>
                 <br>Listed by <?= lead_h($agentName) ?><?= $broker !== '' ? ' · ' . lead_h($broker) : '' ?>
             <?php endif; ?>
+            <?php if ($otherHomes !== []): ?>
+                <br>These buyers also asked about:
+                <ul class="lead-homes">
+                    <?php foreach ($otherHomes as $oh): ?>
+                        <li><a href="/lead.php?id=<?= (int) $oh['id'] ?>"><?= lead_h((string) $oh['address']) ?></a></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
         </p>
 
         <div class="lead-stats">
             <div class="lead-stat"><b><?= count($rows) ?></b><span>Buyer questions</span></div>
             <div class="lead-stat"><b><?= $needCount ?></b><span>Need your help</span></div>
+            <?php if ($multiAddress): ?>
+                <div class="lead-stat"><b><?= count($listingIds) ?></b><span>Addresses</span></div>
+            <?php endif; ?>
         </div>
 
         <div class="lead-card">
@@ -626,18 +724,30 @@ $broker = trim((string) ($listing['listing_broker_name'] ?? ''));
                             $phoneLabel = lead_phone($phone);
                             $when = (string) ($r['created_at'] ?? '');
                             $reply = trim((string) ($r['reply'] ?? ''));
+                            $lid = (int) ($r['listing_id'] ?? 0);
+                            $rowAddr = $lid > 0 ? ($addressById[$lid] ?? ('Listing #' . $lid)) : 'No listing yet';
+                            $isOther = $lid > 0 && $lid !== $id;
                             ?>
-                            <tr class="<?= $need ? 'is-need' : '' ?>">
+                            <tr class="<?= $need ? 'is-need' : '' ?><?= $isOther ? ' is-other' : '' ?>">
                                 <td><?= lead_h($when !== '' ? date('M j, Y g:ia', strtotime($when)) : '—') ?></td>
                                 <td class="lead-phone">
                                     <?php if ($phone !== ''): ?>
-                                        <a href="tel:<?= lead_h(preg_replace('/[^\d+]/', '', $phone) ?: $phone) ?>"><?= lead_h($phoneLabel) ?></a>
+                                        <a href="/lead.php?phone=<?= lead_h(rawurlencode($phone)) ?>"><?= lead_h($phoneLabel) ?></a>
                                     <?php else: ?>
                                         —
                                     <?php endif; ?>
                                 </td>
                                 <td>
                                     <?php if ($need): ?><span class="lead-badge">Needs your reply</span><br><?php endif; ?>
+                                    <?php if ($multiAddress || $lid !== $id): ?>
+                                        <p class="lead-meta">
+                                            <?php if ($lid > 0): ?>
+                                                <a href="/lead.php?id=<?= $lid ?>"><?= lead_h($rowAddr) ?></a>
+                                            <?php else: ?>
+                                                <?= lead_h($rowAddr) ?>
+                                            <?php endif; ?>
+                                        </p>
+                                    <?php endif; ?>
                                     <p class="lead-q"><?= lead_h((string) ($r['message'] ?? '')) ?></p>
                                     <?php if ($reply !== ''): ?>
                                         <p class="lead-a"><strong>Reply:</strong> <?= lead_h($reply) ?></p>
