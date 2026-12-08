@@ -243,13 +243,20 @@ function rapidGet($path, array $params) {
 // Street-type words used to spot "123 Main St Arcadia" (city after the street type).
 const ADDRESS_STREET_TYPES = ['st', 'street', 'ave', 'avenue', 'rd', 'road', 'dr', 'drive', 'blvd', 'ln', 'lane', 'way', 'ct', 'court', 'pl', 'place', 'ter', 'terrace', 'cir', 'circle'];
 
-// True when the buyer included a city/ZIP (not just a street).
+// True when the buyer included city + state + ZIP (e.g. Arcadia, CA 91007).
+function addressHasFullPlace($text) {
+    return (bool) preg_match(
+        '/\b[A-Za-z][A-Za-z\.\s]{1,40}?,?\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/i',
+        $text
+    ) || (bool) preg_match(
+        '/\b[A-Za-z][A-Za-z\.\s]{1,40}\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/i',
+        $text
+    );
+}
+
+// Back-compat alias used by older call sites in this file.
 function addressHasCity($text) {
-    if (preg_match('/,|\b\d{5}(?:-\d{4})?\b/', $text)) {
-        return true;
-    }
-    $types = implode('|', ADDRESS_STREET_TYPES);
-    return (bool) preg_match('/\b(?:' . $types . ')\b\.?\s+[A-Za-z]{3,}/i', $text);
+    return addressHasFullPlace($text);
 }
 
 // City token from buyer text: after comma, or the word(s) after the street type.
@@ -294,16 +301,13 @@ function cityMatchesListing($userText, $listingAddress) {
 // Address text -> Zillow address-search URL, which /v1/property resolves in the same call.
 function zillowAddressUrl($text) {
     $text = trim(preg_replace('/\s+/', ' ', $text));
-    // Normalize "123 Main St Arcadia" -> "123 Main St, Arcadia, CA" for cleaner Zillow resolution.
-    if (!preg_match('/,|\b\d{5}\b/', $text)) {
-        $types = implode('|', ADDRESS_STREET_TYPES);
-        if (preg_match('/^(.+?\b(?:' . $types . ')\b\.?)\s+(.+)$/i', $text, $m)) {
-            $street = trim($m[1]);
-            $city = trim($m[2]);
-            $text = preg_match('/\b[A-Z]{2}\b/', $city) ? "$street, $city" : "$street, $city, CA";
-        } else {
-            $text = "$text, Arcadia, CA";
-        }
+    // Normalize "123 Main St Arcadia CA 91007" -> "123 Main St, Arcadia, CA 91007".
+    if (!str_contains($text, ',') && preg_match(
+        '/^(.+?\b(?:' . implode('|', ADDRESS_STREET_TYPES) . ')\b\.?)\s+([A-Za-z][A-Za-z\.\s]+?)\s+([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$/i',
+        $text,
+        $m
+    )) {
+        $text = trim($m[1]) . ', ' . trim($m[2]) . ', ' . strtoupper($m[3]) . ' ' . $m[4];
     }
     $slug = trim(preg_replace('/[^A-Za-z0-9,]+/', '-', $text), '-');
     return 'https://www.zillow.com/homes/' . $slug . '_rb/';
@@ -489,8 +493,8 @@ function homeFacts($db, $listing) {
 // then RapidAPI (1 call), and save it as an SMS-only listing (is_active = 0, search_query = 'sms')
 // so it stays off the public houses page.
 function lookupAndSaveListing($db, $text) {
-    // Street-only texts are ambiguous nationwide — ask for city before calling Zillow.
-    if (!addressHasCity($text)) {
+    // Need city + state + ZIP before calling Zillow (avoids wrong-city hits).
+    if (!addressHasFullPlace($text)) {
         return null;
     }
     $listing = findListingInText($db, $text, true);
@@ -541,7 +545,7 @@ function loadListing($db, $id) {
     return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
-// Match a yhome.ai house link or a street address ("323 Santa Rosa Rd, Arcadia") to a listing:
+// Match a yhome.ai house link or a street address ("323 Santa Rosa Rd, Arcadia, CA 91007") to a listing:
 // active and SMS-saved ones by default, or any row (including off-market) with $anyStatus.
 function findListingInText($db, $text, $anyStatus = false) {
     if (preg_match('~house\.php\?id=(\d+)~i', $text, $m)) {
@@ -591,9 +595,9 @@ function listingSummary($l) {
 }
 
 // First-touch copy (brand without .ai — domain string triggers carrier filter 30007).
-$askAddress = SMS_BRAND . ": Which home are you asking about? Reply with the street and city (for example: 323 Santa Rosa Rd, Arcadia).";
-$askAddressNeedCity = SMS_BRAND . ": Please include the city too (for example: 323 Santa Rosa Rd, Arcadia).";
-$askAddressNotFound = SMS_BRAND . ": I couldn't find that address. Please check the street and city (for example: 323 Santa Rosa Rd, Arcadia).";
+$askAddress = SMS_BRAND . ": Which home are you asking about? Reply with street, city, state, and ZIP (for example: 323 Santa Rosa Rd, Arcadia, CA 91007).";
+$askAddressNeedCity = SMS_BRAND . ": Please include city, state, and ZIP (for example: Arcadia, CA 91007).";
+$askAddressNotFound = SMS_BRAND . ": I couldn't find that address. Please check street, city, state, and ZIP (for example: 323 Santa Rosa Rd, Arcadia, CA 91007).";
 
 // Which house: one named in this message, else the last one this buyer asked about.
 $listing = findListingInText($db, $body);
@@ -639,7 +643,7 @@ if ($status !== 'confirmed') {
 
 // --- An address that isn't an active listing: check the DB, then RapidAPI, and save it ---
 if (!$justPicked && preg_match('/^\s*\d{1,6}\s+[A-Za-z]/', $body)) {
-    if (!addressHasCity($body)) {
+    if (!addressHasFullPlace($body)) {
         $msg = sendBuyerSms($db, $from, $to, $askAddressNeedCity);
         logLead($db, 0, $from, 'out', $msg);
         twimlOk();
@@ -657,7 +661,7 @@ if (!$justPicked && preg_match('/^\s*\d{1,6}\s+[A-Za-z]/', $body)) {
 // --- No house yet: ask for the address ---
 if (!$listing) {
     if (preg_match('/\b\d{1,6}\s+[A-Za-z]/', $body)) {
-        $msg = addressHasCity($body) ? $askAddressNotFound : $askAddressNeedCity;
+        $msg = addressHasFullPlace($body) ? $askAddressNotFound : $askAddressNeedCity;
     } else {
         $msg = $askAddress;
     }

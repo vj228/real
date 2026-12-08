@@ -326,7 +326,7 @@ declare(strict_types=1);
                     <article class="home-step">
                         <span class="home-step__num">Step 2</span>
                         <h3>Send the address</h3>
-                        <p>Tell us which home — for example, 323 Santa Rosa Rd, Arcadia.</p>
+                        <p>Tell us which home — for example, 323 Santa Rosa Rd, Arcadia, CA 91007.</p>
                     </article>
                     <article class="home-step">
                         <span class="home-step__num">Step 3</span>

@@ -468,7 +468,7 @@ $sampleLeads = [
                 <div class="sl-phone" aria-label="Sample SMS conversation">
                     <div class="sl-phone__bar">Messages · yHome.ai</div>
                     <div class="sl-bubble sl-bubble--me">Hi</div>
-                    <div class="sl-bubble sl-bubble--bot">yHome: Which home are you asking about? Reply with the street and city (for example: 323 Santa Rosa Rd, Arcadia). Reply STOP to opt out.</div>
+                    <div class="sl-bubble sl-bubble--bot">yHome: Which home are you asking about? Reply with street, city, state, and ZIP (for example: 323 Santa Rosa Rd, Arcadia, CA 91007). Reply STOP to opt out.</div>
                     <div class="sl-bubble sl-bubble--me">11316 Miloann St</div>
                     <div class="sl-bubble sl-bubble--bot">yHome: Got it — <?= sample_h($streetCity) ?> — <?= sample_h($beds) ?> bed, <?= sample_h($baths) ?> bath, <?= sample_h($price) ?>. What would you like to know about this home?</div>
                     <div class="sl-bubble sl-bubble--me">Is there an HOA?</div>
