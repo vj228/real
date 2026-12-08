@@ -1077,7 +1077,7 @@ $answer = sendBuyerSms($db, $from, $to, $answer);
 logLead($db, $listingId, $from, 'out', $answer, $needsInfo);
 }
 
-// --- Lead alerts: one SMS + one email on the buyer's first question for this listing ---
+// --- Lead alerts: one email on the buyer's first question for this listing ---
 maybeSendLeadAlerts(
     $db,
     $listingId,
