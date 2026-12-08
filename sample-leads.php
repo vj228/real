@@ -55,8 +55,8 @@ $beds = isset($listing['beds']) ? rtrim(rtrim(number_format((float) $listing['be
 $baths = isset($listing['baths']) ? rtrim(rtrim(number_format((float) $listing['baths'], 1), '0'), '.') : '3';
 $sqft = isset($listing['sqft']) ? number_format((int) $listing['sqft']) : '1,664';
 $img = trim((string) ($listing['img_src'] ?? '/listing_photos/2542.jpg'));
-$smsNumber = '+16263238836';
-$smsLabel = '+1 (626) 323-8836';
+$smsNumber = '+18882882807';
+$smsLabel = '+1 (888) 288-2807';
 $houseUrl = '/house.php?id=' . (int) ($listing['id'] ?? $listingId);
 
 // Curated demo leads (not live test traffic). Shows what agents see.

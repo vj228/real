@@ -9,7 +9,7 @@ if (!in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)) {
 }
 
 const TEST_BUYER = '+15550001234';
-const TEST_NUMBER = '+16263238836';
+const TEST_NUMBER = '+18882882807';
 
 if (($_POST['action'] ?? '') === 'reset') {
     require_once dirname(__DIR__) . '/pdo_connect.php';
@@ -56,7 +56,7 @@ if (($_POST['action'] ?? '') === 'send') {
 <body>
 <div class="phone">
   <header>
-    <div><b>(626) 323-8836</b><small>Test mode — no real SMS is sent</small></div>
+    <div><b>(888) 288-2807</b><small>Test mode — no real SMS is sent</small></div>
     <button id="reset" type="button">Start over</button>
   </header>
   <div id="chat"><div class="note">Text "Hi" to start, like a buyer would.</div></div>

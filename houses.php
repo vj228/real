@@ -140,7 +140,7 @@ function money($n): string
             <?php if ($rows === []): ?>
                 <p class="houses-intro__callout">No active listings right now. Fresh homes will appear here after the next listing refresh.</p>
             <?php else: ?>
-                <p class="houses-intro__callout">Pick a home → text +1 (626) 323-8836 → ask about that listing.</p>
+                <p class="houses-intro__callout">Pick a home → text +1 (888) 288-2807 → ask about that listing.</p>
             <?php endif; ?>
         </div>
 

@@ -1121,8 +1121,8 @@ $pageTitle = trim((string) preg_replace('/,\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?\s*$/',
                         Price, condition, schools, open house — get quick answers by text. No app. No signup.
                     </p>
 
-                    <a class="house-text-line" href="sms:+16263238836">
-                        Text <strong>+1 (626) 323-8836</strong> to ask about this home
+                    <a class="house-text-line" href="sms:+18882882807">
+                        Text <strong>+1 (888) 288-2807</strong> to ask about this home
                     </a>
                     <p class="house-text-consent">By texting this number, you agree to receive SMS replies about this listing from yhome.ai. Message frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out.</p>
 

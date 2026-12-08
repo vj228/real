@@ -272,7 +272,7 @@ declare(strict_types=1);
                     <p class="home-hero__sub home-reveal home-reveal--2">Ask about price, condition, schools, or open house — get quick answers by SMS. No app. No signup.</p>
                     <div class="home-hero__actions home-reveal home-reveal--3">
                         <a class="home-text-cta" href="/ask.php">Ask about a home (free chat)</a>
-                        <p class="home-text-consent">Same Q&amp;A as text — works in your browser while SMS delivery is being fixed. Or text <a href="sms:+16263238836">+1 (626) 323-8836</a> when carriers deliver.</p>
+                        <p class="home-text-consent">Same Q&amp;A as text — works in your browser. Or text <a href="sms:+18882882807">+1 (888) 288-2807</a>.</p>
                         <a class="home-hero__secondary" href="/houses.php">Or browse Arcadia listings</a>
                     </div>
                 </div>
