@@ -83,7 +83,7 @@ $upper = strtoupper($body);
 // Master switch for agent lead alert email. OFF by default.
 // When false: leads still save and the bot still answers; agents get nothing.
 // Flip to true when the listing agent has consented to receive lead alerts.
-const LEAD_ALERTS_ENABLED = true;
+const LEAD_ALERTS_ENABLED = false;
 
 // Get or create subscriber row (consent tracking)
 $stmt = $db->prepare("SELECT * FROM sms_subscribers WHERE buyer_phone = ? AND twilio_number = ? LIMIT 1");
